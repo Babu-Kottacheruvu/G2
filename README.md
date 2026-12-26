@@ -1,0 +1,172 @@
+# Group2 Academy AI
+
+AI-powered APPSC Group 2 preparation platform built as two independently runnable applications:
+
+- `frontend/` — React + TypeScript + Vite + Tailwind CSS (PWA)
+- `backend/` — Python + Flask + SQLAlchemy + Alembic + Supabase / Groq integration
+
+This repository currently contains the **Phase 1 foundation**: project scaffolding, strict configuration,
+versioned API, structured logging, centralized error handling, protected-route architecture, role-based
+layouts, health checks, and automated tests.
+
+## Prerequisites
+
+- Node.js 20+ and npm 10+
+- Python 3.11+ and pip
+
+## Quick start
+
+### 1. Backend
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1          # macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+Copy-Item .env.example .env            # macOS/Linux: cp .env.example .env
+flask --app run db init
+flask --app run db migrate -m "Initial schema"
+flask --app run db upgrade
+python run.py
+```
+
+The API listens on `http://127.0.0.1:5000` by default. With no `DATABASE_URL` set, local development
+uses SQLite (`backend/instance/group2_dev.db`). Set `DATABASE_URL` to a Supabase PostgreSQL connection
+string for production-like development.
+
+Verify:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:5000/api/v1/health
+```
+
+### 2. Frontend
+
+```powershell
+cd frontend
+npm install
+Copy-Item .env.example .env
+npm run dev
+```
+
+Open `http://localhost:5173`. Vite proxies `/api` to `http://127.0.0.1:5000` so no CORS setup is
+needed in development.
+
+## Environment variables
+
+| File | Variable | Purpose |
+| --- | --- | --- |
+| `backend/.env` | `SECRET_KEY` | Flask session secret (required in production) |
+| `backend/.env` | `DATABASE_URL` | PostgreSQL URL; blank → local SQLite |
+| `backend/.env` | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Server-side Supabase admin client |
+| `backend/.env` | `SUPABASE_JWT_SECRET` | Verifies Supabase access tokens (HS256) |
+| `backend/.env` | `GROQ_API_KEY`, `GROQ_MODEL` | AI engine credentials |
+| `backend/.env` | `LOG_LEVEL`, `LOG_FORMAT` | `json` (default) or `console` logging |
+| `frontend/.env` | `VITE_API_BASE_URL` | API prefix, default `/api/v1` |
+| `frontend/.env` | `VITE_API_PROXY_TARGET` | Dev proxy target |
+| `frontend/.env` | `VITE_SUPABASE_ANON_KEY` | Public anon key only; never service-role keys |
+
+See `backend/.env.example` and `frontend/.env.example` for all options.
+
+## Health-check endpoints
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/v1/health/live` | Liveness probe (`200`) |
+| GET | `/api/v1/health` | Readiness probe including database check (`503` if degraded) |
+| GET | `/api/v1/auth/me` | Protected route; verifies Supabase bearer JWT, syncs local user |
+
+Every response includes an `X-Request-ID` header, correlated with structured JSON logs.
+
+## API response contract
+
+Success:
+
+```json
+{ "data": { "status": "ok" }, "request_id": "..." }
+```
+
+Error:
+
+```json
+{ "error": { "code": "not_found", "message": "..." }, "request_id": "..." }
+```
+
+## Scripts
+
+### Frontend (`cd frontend`)
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start Vite dev server |
+| `npm run build` | Strict TypeScript check + production build |
+| `npm run typecheck` | `tsc -b --noEmit` |
+| `npm run lint` | ESLint (strict type-checked rules) |
+| `npm run format` | Prettier write |
+| `npm run test` | Vitest + Testing Library |
+
+### Backend (`cd backend`)
+
+| Command | Description |
+| --- | --- |
+| `python run.py` | Start Flask dev server |
+| `pytest` | Run automated tests with coverage |
+| `ruff check .` | Lint Python source |
+| `mypy app` | Strict type checking |
+| `flask --app run db migrate` | Generate local SQLite Alembic migration |
+| `python -m db.run_migrations` | Apply canonical Supabase/PostgreSQL SQL migrations |
+| `python -m db.run_migrations --demo-seed` | Apply migrations + labeled demo seed (non-production) |
+| `python scripts/validate_database.py` | Local PostgreSQL 18 migration + RLS + constraint test run |
+
+## Directory overview
+
+```
+frontend/src/
+  app/            App entry, providers, top-level pages
+  components/     Shared UI (ErrorBoundary, LoadingState, ErrorState, ...)
+  features/       Feature-based modules (auth, dashboard, syllabus, ...)
+  hooks/          Shared React hooks
+  layouts/        Responsive AppShell + Student/Teacher/Admin layouts
+  lib/            Env validation, QueryClient
+  routes/         Route tree and role-based guards
+  services/       Axios client and API services
+  stores/         Zustand client state
+  types/          Shared TypeScript contracts
+  utils/          Error normalization and helpers
+
+backend/app/
+  config/         Pydantic settings
+  extensions/     SQLAlchemy, Migrate, logging
+  common/         Error hierarchy, responses, security, health
+  middleware/     Request ID + structured access logging
+  api/            /api/v1 blueprint aggregation
+  modules/        auth, users, syllabus, subjects, teachers, scheduling,
+                  lessons, ai_engine, quizzes, examinations, analytics,
+                  revision, admin
+migrations/       Alembic revisions (local SQLite dev)
+  db_models/      Canonical PostgreSQL/Supabase SQLAlchemy ORM models
+  db/
+    migrations/   Canonical PostgreSQL SQL migrations (001–008)
+    seeds/        Clearly labeled demonstration seed
+    run_migrations.py
+  scripts/        validate_database.py (local PostgreSQL 18 validation)
+tests/            Pytest suite
+```
+
+## Database
+
+See [docs/database.md](docs/database.md) for the ERD ([docs/erd.mmd](docs/erd.mmd)),
+table inventory, index strategy, RLS/column-level security, migration runner, demo seed,
+and automated PostgreSQL tests.
+
+## Architecture
+
+See [docs/architecture.md](docs/architecture.md) for layer responsibilities, request flow,
+authentication strategy, and phase roadmap.
+
+## Roadmap
+
+- **Phase 1 (complete):** Foundation, configuration, health check, auth verification, protected routes, tests.
+- **Phase 2 (database complete):** Canonical 27-table PostgreSQL schema, RLS + column-level security, SQLAlchemy models, seed scripts, PostgreSQL integration tests. Next: Supabase Auth sign-in flow and syllabus/subjects/teachers/scheduling CRUD APIs.
+- **Phase 3:** Lessons, classroom, quizzes, examinations, Groq AI engine.
+- **Phase 4:** Analytics, spaced-repetition revision, current affairs, admin tooling, production hardening.

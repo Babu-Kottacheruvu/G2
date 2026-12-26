@@ -1,0 +1,33 @@
+export const paths = {
+  home: '/',
+  login: '/login',
+  unauthorized: '/unauthorized',
+  notFound: '*',
+  student: {
+    dashboard: '/student/dashboard',
+    syllabus: '/student/syllabus',
+    subjects: '/student/subjects',
+    classroom: '/student/classroom',
+    quizzes: '/student/quizzes',
+    examinations: '/student/examinations',
+    analytics: '/student/analytics',
+    revision: '/student/revision',
+    currentAffairs: '/student/current-affairs',
+  },
+  teacher: {
+    dashboard: '/teacher/dashboard',
+    classroom: '/teacher/classroom',
+    lessons: '/teacher/lessons',
+    quizzes: '/teacher/quizzes',
+    analytics: '/teacher/analytics',
+  },
+  admin: {
+    dashboard: '/admin/dashboard',
+    users: '/admin/users',
+    syllabus: '/admin/syllabus',
+    teachers: '/admin/teachers',
+    scheduling: '/admin/scheduling',
+    analytics: '/admin/analytics',
+    settings: '/admin/settings',
+  },
+} as const;

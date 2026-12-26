@@ -1,0 +1,56 @@
+"""Application factory for Group2 Academy AI API."""
+
+from __future__ import annotations
+
+from flask import Flask
+from flask_cors import CORS
+
+from app.api import register_api
+from app.common.errors import register_exception_handlers
+from app.config.settings import Settings, get_settings
+from app.extensions import init_extensions
+from app.extensions.database import db
+from app.middleware import register_middleware
+from app.modules.auth.service import AuthService
+from app.modules.users import UserRepository, UserService
+from app.modules.users.models import User  # noqa: F401 - register model with SQLAlchemy metadata
+
+
+def _register_models_for_dialect(database_url: str) -> None:
+    """Map canonical ORM classes on PostgreSQL without affecting SQLite dev metadata."""
+    if database_url.startswith(("postgresql://", "postgresql+psycopg://")):
+        from app.db_models import register_canonical_models
+
+        register_canonical_models()
+
+
+def create_app(settings: Settings | None = None) -> Flask:
+    """Build and configure a Flask application instance."""
+    settings = settings or get_settings()
+    _register_models_for_dialect(settings.effective_database_url)
+
+    app = Flask(__name__, instance_relative_config=True)
+    app.config.from_mapping(
+        APP_NAME=settings.app_name,
+        SECRET_KEY=settings.secret_key,
+        DEBUG=settings.flask_debug if settings.flask_env == "development" else False,
+        TESTING=settings.is_testing,
+        SQLALCHEMY_DATABASE_URI=settings.effective_database_url,
+        SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        CORS_ORIGINS=settings.cors_origins,
+        LOG_LEVEL=settings.log_level,
+        LOG_FORMAT=settings.log_format,
+        SETTINGS=settings,
+    )
+
+    CORS(app, resources={r"/api/*": {"origins": settings.cors_origins}})
+    init_extensions(app)
+    register_middleware(app)
+    register_exception_handlers(app)
+
+    # Composition root: explicit dependency injection of services.
+    app.extensions["user_service"] = UserService(UserRepository(db.session))
+    app.extensions["auth_service"] = AuthService(settings)
+
+    register_api(app)
+    return app

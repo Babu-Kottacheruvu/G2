@@ -1,0 +1,30 @@
+"""Data access layer for users."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, scoped_session
+
+from app.extensions.database import db
+from app.modules.users.models import User
+
+
+class UserRepository:
+    """Repository operating on an injectable SQLAlchemy session."""
+
+    def __init__(self, session: Session | scoped_session[Any] | None = None) -> None:
+        self._session: Session | scoped_session[Any] = (
+            session if session is not None else db.session
+        )
+
+    def get_by_supabase_uid(self, supabase_uid: str) -> User | None:
+        stmt = select(User).where(User.supabase_uid == supabase_uid)
+        return self._session.execute(stmt).scalar_one_or_none()
+
+    def add(self, user: User) -> User:
+        self._session.add(user)
+        self._session.commit()
+        self._session.refresh(user)
+        return user

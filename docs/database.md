@@ -1,0 +1,204 @@
+# Group2 Academy AI — Database Design & Setup
+
+Canonical schema for Supabase PostgreSQL 15+ (validated on PostgreSQL 18).
+Migrations live in `backend/db/migrations/` and are applied transactionally by
+`backend/db/run_migrations.py` (separate from Flask-Migrate's local SQLite dev migrations).
+
+## Entity Relationship Diagram
+
+Mermaid source: [`docs/erd.mmd`](./erd.mmd).
+
+```mermaid
+erDiagram
+    AUTH_USERS ||--o| PROFILES : "auth.users.id = profiles.id"
+    ROLES ||--o{ PROFILES : "role_id"
+    PROFILES ||--o{ NOTIFICATIONS : "recipient_id"
+    NOTIFICATIONS ||--o{ NOTIFICATION_SYLLABUS_VERSIONS : "notification_id"
+    SYLLABUS_VERSIONS ||--o{ NOTIFICATION_SYLLABUS_VERSIONS : "syllabus_version_id"
+    SYLLABUS_VERSIONS ||--o{ SUBJECTS : "syllabus_version_id"
+    SUBJECTS ||--o{ SYLLABUS_UNITS : "subject_id"
+    SYLLABUS_UNITS ||--o{ SYLLABUS_TOPICS : "unit_id"
+    PROFILES ||--o| TEACHERS : "id"
+    TEACHERS ||--o{ TEACHER_ASSIGNMENTS : "teacher_id"
+    SUBJECTS ||--o{ TEACHER_ASSIGNMENTS : "subject_id"
+    SYLLABUS_TOPICS ||--o{ LESSONS : "syllabus_topic_id (required)"
+    LESSONS ||--o{ LESSON_SECTIONS : "lesson_id (en/te)"
+    LESSONS ||--o{ LESSON_REFERENCES : "lesson_id"
+    PROFILES ||--o{ LESSON_PROGRESS : "profile_id"
+    LESSONS ||--o{ LESSON_PROGRESS : "lesson_id"
+    LESSONS ||--o{ LESSON_SCHEDULES : "lesson_id"
+    SUBJECTS ||--o{ QUIZZES : "subject_id"
+    QUIZZES ||--o{ QUESTIONS : "quiz_id"
+    QUESTIONS ||--o{ QUESTION_OPTIONS : "question_id (is_correct protected)"
+    QUESTIONS ||--|| QUESTION_EXPLANATIONS : "question_id (answer_key protected)"
+    QUIZZES ||--o{ QUIZ_ATTEMPTS : "quiz_id"
+    PROFILES ||--o{ QUIZ_ATTEMPTS : "profile_id"
+    QUIZ_ATTEMPTS ||--o{ STUDENT_ANSWERS : "quiz_attempt_id"
+    SYLLABUS_VERSIONS ||--o{ MOCK_EXAMS : "syllabus_version_id"
+    MOCK_EXAMS ||--o{ MOCK_EXAM_SECTIONS : "mock_exam_id"
+    PROFILES ||--o{ REVISION_TASKS : "profile_id"
+    PROFILES ||--o{ BOOKMARKS : "profile_id"
+    PROFILES ||--o{ CONTENT_REVIEWS : "reviewer_id"
+    PROFILES ||--o{ AUDIT_LOGS : "actor_id"
+```
+
+## Table Inventory (27 required + 1 join table)
+
+| # | Table | Purpose | Soft delete |
+| --- | --- | --- | --- |
+| 1 | `profiles` | 1:1 with `auth.users`; role, language, contact details | Yes |
+| 2 | `roles` | `student` / `teacher` / `admin` + permission flags | No |
+| 3 | `notifications` | Per-recipient announcements | No |
+| + | `notification_syllabus_versions` | M:N notification → syllabus versions | No |
+| 4 | `syllabus_versions` | Exam-year versioned syllabus; one `is_current` | No |
+| 5 | `subjects` | Subjects within a syllabus version | Yes |
+| 6 | `syllabus_units` | Units within a subject | Yes |
+| 7 | `syllabus_topics` | Topics within a unit (approved version only) | Yes |
+| 8 | `teachers` | Faculty profile extending `profiles` | No |
+| 9 | `teacher_assignments` | Teacher → subject × cohort × academic year | No |
+| 10 | `lesson_schedules` | Sessions per cohort/learning path with 1-class-per-day rule | No |
+| 11 | `lessons` | Bilingual lessons mapped to a syllabus topic | Yes |
+| 12 | `lesson_sections` | Per-language (`en`, `te`) ordered sections | No |
+| 13 | `lesson_references` | Books, gazettes, links | No |
+| 14 | `lesson_progress` | Per-profile lesson/section progress | No |
+| 15 | `quizzes` | Draft → published quizzes | Yes |
+| 16 | `questions` | Quiz questions (bilingual prompts) | Yes |
+| 17 | `question_options` | Options; `is_correct` protected from client SELECT | No |
+| 18 | `question_explanations` | `answer_key` + explanation; key protected | No |
+| 19 | `quiz_attempts` | Attempts; scores/grading locked for clients | No |
+| 20 | `student_answers` | Selected options; `is_correct`/`marks_awarded` server-only | No |
+| 21 | `mock_exams` | Full/length mock exams | Yes |
+| 22 | `mock_exam_sections` | Exam sections | No |
+| 23 | `revision_tasks` | Spaced-repetition queue | No |
+| 24 | `bookmarks` | Polymorphic per-user bookmarks | No |
+| 25 | `current_affairs` | Bilingual dated current-affairs feed | Yes |
+| 26 | `content_reviews` | Approval decisions / review history | No |
+| 27 | `audit_logs` | Append-only actor/action trail | No |
+
+All tables use UUID primary keys (`gen_random_uuid()`) and `timestamptz` `created_at` /
+`updated_at` maintained by `public.set_updated_at()`.
+
+## Key Database Guarantees
+
+- **Notification → many syllabus versions**: `notification_syllabus_versions` M:N join.
+- **Approved syllabus enforcement**: `trg_topics_require_approved_version` rejects topics whose
+  `syllabus_version_id` is not `approved` (SQLSTATE `23514`).
+- **Every lesson maps to at least one topic**: `syllabus_topic_id NOT NULL` plus composite FKs
+  `(subject_id, syllabus_topic_id)` and `(syllabus_version_id, subject_id)`.
+- **Telugu + English**: `lessons.language`, `lesson_sections.language_code CHECK (en|te)`,
+  bilingual `*_te` columns across content tables.
+- **One class per day per learning path**: `lesson_schedules` has a partial GiST
+  `EXCLUDE USING gist (learning_path WITH =, cohort WITH =, scheduled_date WITH =)
+  WHERE (status <> 'cancelled')`. Different cohorts can each have a session on the same day;
+  cancelled sessions do not block rescheduling. `btree_gist` is enabled for equality operators.
+- **Quiz chain**: `quizzes → questions → question_options / question_explanations`,
+  `quizzes → quiz_attempts → student_answers`, with uniqueness on
+  `(quiz_id, profile_id, attempt_number)` and `(quiz_attempt_id, question_id)`.
+
+## Index Strategy
+
+| Pattern | Index | Purpose |
+| --- | --- | --- |
+| Published content | partial `WHERE status='published' AND deleted_at IS NULL` on `lessons`, `quizzes`, `current_affairs`, `mock_exams` | Small, hot student-facing feeds |
+| Hierarchy navigation | `(subject_id, display_order)`, `(unit_id, topic_number)`, `(syllabus_version_id, id)` | Syllabus tree reads |
+| Learner dashboards | `(profile_id, status, due_at)`, `(profile_id, status, updated_at DESC)`, `(profile_id, created_at DESC)` | Progress, revision, notifications |
+| Unread notifications | partial `WHERE NOT is_read` on `notifications(recipient_id)` | Inbox badge queries |
+| Schedule calendar | `(scheduled_date, start_time)`, `(teacher_id, scheduled_date)` + GiST exclusion | Daily timetable |
+| Attempt history | `(profile_id, started_at DESC)`, `(quiz_id, status)` | Attempt listings |
+| Audit trail | `(occurred_at DESC)`, `(actor_id, occurred_at DESC)`, `(entity_type, entity_id)` | Compliance lookups |
+| Full-text/tag search | GIN on `teachers.specialties`, `current_affairs.tags`; `lower(email)` on `profiles` | Search & dedupe |
+| Uniqueness | UUID/unique constraints on codes, `(quiz_id, question_number)`, `(lesson_id, language_code, section_number)`, etc. | Integrity + upserts |
+
+Foreign keys use `ON DELETE CASCADE` for owned child rows, `RESTRICT` for syllabus-referenced
+entities, and `SET NULL` for optional teacher references.
+
+## Row Level Security & Column Protection
+
+RLS is enabled on **every** managed table. Helpers are `SECURITY DEFINER` (owned by the
+migration admin) to prevent recursive policy evaluation on `profiles`; they derive identity
+from Supabase's `auth.uid()` and the server-controlled `profiles.role_id → roles` row.
+
+| Role | Access |
+| --- | --- |
+| `anon` | No table privileges (public shell only) |
+| `student` | Own profile; published lessons/sections/references; published questions/options/explanations **without** `is_correct`/`answer_key`; own `lesson_progress`, `quiz_attempts` (non-grading columns), `student_answers`, `revision_tasks`, `bookmarks`, `notifications` |
+| `teacher` | Assigned subjects through `teacher_assignments`; active teacher directory; create/update **draft** lessons, sections, references, quizzes, questions, options, explanations and schedules only within active assignments; **cannot publish or approve** |
+| `admin` (`can_*` role flags) | Manage syllabus versions/subjects/units/topics, teacher assignments, profiles, approvals (`content_reviews`), publishing and all content |
+| `service_role` | `BYPASSRLS` + all privileges; used **only** by the Flask API for grading, publishing, approvals and append-only `audit_logs` writes |
+
+**Column-level protection (migration 008)**:
+- `question_options.is_correct` and `question_explanations.answer_key` have no `SELECT` grant
+  for `authenticated`. `public.student_question_options` and
+  `public.student_question_explanations` (`security_invoker=true`) expose safe columns only.
+- `quiz_attempts.score / max_score / percentage / is_passed / grading_locked` and
+  `student_answers.is_correct / marks_awarded` have no `INSERT`/`UPDATE` grant for
+  `authenticated` — Flask grades via `service_role`.
+- `teachers.hourly_rate` and `teachers.availability` are not selectable by client roles.
+- `audit_logs` is SELECT-only for authenticated admins; inserts use `service_role`.
+
+Flask verifies Supabase-issued HS256 access tokens (`SUPABASE_JWT_SECRET`, `aud=authenticated`)
+via `app/common/security.py`. There is **no second password store**; `profiles.id` is a FK to
+`auth.users.id`, and `handle_new_user()` creates a student profile on Supabase signup.
+`SUPABASE_SERVICE_ROLE_KEY` must never appear in `frontend/`.
+
+## Migrations & Seed Data
+
+Apply to Supabase (using your Supabase DB connection string):
+
+```powershell
+cd backend
+$env:DATABASE_URL = "postgresql+psycopg://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres"
+.venv\Scripts\python -m db.run_migrations
+```
+
+The runner tracks applied files in `public.schema_migrations` and executes each file in its
+own transaction.
+
+Migration order:
+1. `001_extensions_and_common.sql` — `pgcrypto`, `btree_gist`, `auth.uid()` shim, `set_updated_at()`
+2. `002_core_identity.sql` — `roles`, `profiles`, `notifications`, signup trigger
+3. `003_syllabus.sql` — syllabus hierarchy, notification join, approved-version trigger
+4. `004_teaching_and_lessons.sql` — teachers, assignments, lessons, sections, progress, schedules
+5. `005_assessments.sql` — quizzes, protected answer keys, attempts/answers, mock exams
+6. `006_engagement_and_content.sql` — revision, bookmarks, current affairs, reviews, audit logs
+7. `007_rls_policies.sql` — `SECURITY DEFINER` helpers, RLS enablement, policies
+8. `008_grants_and_security.sql` — least-privilege grants and safe student-facing views
+
+**Demonstration seed** (`backend/db/seeds/001_demo_seed.sql`) contains clearly identified
+`9a000000-*` demo UUIDs (admin/teacher/student profiles, one approved syllabus, two subjects,
+one topic-bearing lesson in English + Telugu, one published quiz with option key, a mock exam,
+a notification and a current-affair entry). Never apply it to production:
+
+```powershell
+.venv\Scripts\python -m db.run_migrations --demo-seed
+```
+
+## Flask SQLAlchemy Models
+
+`backend/app/db_models/` contains 28 typed ORM models mirroring the canonical schema on an
+isolated `CanonicalBase` declarative base (so they never pollute `db.metadata` used by the
+Phase 1 SQLite dev fallback). They are mapped when `create_app` runs on a PostgreSQL DSN and
+work directly with Flask-SQLAlchemy's `db.session`. Use these models in service/repository
+layers; never put business logic in route handlers.
+
+## Automated Database Tests
+
+`backend/tests/test_database.py` exercises the real PostgreSQL engine: schema/timestamps/RLS
+enablement, soft-delete scope, notification↔syllabus M:N, approved-version trigger, lesson-topic
+requirement, bilingual sections, one-class-per-day GiST exclusion, quiz/attempt/answer chain,
+transaction rollback, and role/column-level security for `student`, `teacher`, `admin`,
+`service_role`, and `anon`.
+
+When `TEST_DATABASE_URL` is unset these tests skip; the rest of the suite runs against SQLite.
+
+```powershell
+# One-command local validation (starts a temporary PostgreSQL 18 cluster, migrates,
+# seeds demo data, runs pytest, then stops the cluster):
+cd backend
+.venv\Scripts\python scripts/validate_database.py
+
+# Or against an existing PostgreSQL / Supabase database:
+$env:TEST_DATABASE_URL = "postgresql://..."
+.venv\Scripts\python -m db.run_migrations --demo-seed
+.venv\Scripts\python -m pytest -q
+```
