@@ -21,6 +21,7 @@ class Role(UUIDPrimaryKeyMixin, TimestampMixin, CanonicalBase):
     can_publish_content: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     can_manage_users: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     can_manage_syllabus: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    can_review_ai_lessons: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class Profile(TimestampMixin, CanonicalBase):

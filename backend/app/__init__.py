@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 from flask import Flask
 from flask_cors import CORS
 
@@ -13,6 +15,7 @@ from app.extensions.database import db
 from app.extensions.limiter import limiter
 from app.middleware import register_middleware
 from app.modules.auth.service import AuthService
+from app.modules.lessons.service import LessonGenerationService
 from app.modules.official_syllabus import NotificationExtractionService
 from app.modules.scheduling import SchedulingService
 from app.modules.users import UserRepository, UserService
@@ -60,6 +63,11 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.extensions["auth_service"] = AuthService(settings)
     app.extensions["notification_extraction_service"] = NotificationExtractionService(settings)
     app.extensions["scheduling_service"] = SchedulingService()
+    app.extensions["lesson_generation_service"] = LessonGenerationService(settings)
+    app.extensions["lesson_generation_executor"] = ThreadPoolExecutor(
+        max_workers=settings.lesson_generation_max_workers,
+        thread_name_prefix="lesson-generation",
+    )
 
     register_api(app)
     # Expose limiter for blueprint decorators (already initialized by init_extensions).

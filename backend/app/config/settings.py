@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     groq_api_key: str | None = None
     groq_model: str = "llama-3.3-70b-versatile"
     groq_syllabus_model: str = "llama-3.3-70b-versatile"
+    groq_lesson_model: str = "llama-3.3-70b-versatile"
+    groq_lesson_max_completion_tokens: int = Field(default=12_000, ge=1000, le=24_000)
+    lesson_generation_timeout_seconds: int = Field(default=120, ge=10, le=300)
+    lesson_generation_max_attempts: int = Field(default=3, ge=1, le=5)
+    lesson_generation_retry_base_seconds: float = Field(default=1.0, ge=0.1, le=10)
+    lesson_generation_max_workers: int = Field(default=2, ge=1, le=8)
+    groq_input_cost_per_million_usd: float | None = Field(default=None, ge=0)
+    groq_output_cost_per_million_usd: float | None = Field(default=None, ge=0)
 
     # Official APPSC notification extraction
     supabase_storage_bucket: str = "official-notifications"
@@ -69,9 +77,7 @@ class Settings(BaseSettings):
         if self.flask_env == "production" and not self.database_url:
             raise ValueError("DATABASE_URL must be set in production")
         if self.flask_env == "production" and not (self.supabase_url or self.supabase_jwt_secret):
-            raise ValueError(
-                "SUPABASE_URL (JWKS) or SUPABASE_JWT_SECRET must be set in production"
-            )
+            raise ValueError("SUPABASE_URL (JWKS) or SUPABASE_JWT_SECRET must be set in production")
         if self.flask_env == "production" and not (
             self.supabase_url and self.supabase_service_role_key
         ):

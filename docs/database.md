@@ -170,6 +170,9 @@ Migration order:
     prerequisites, schedule drafts and revisions, topic-backed class entries, student completion
     tracking, row-level security, and the one-active-class-per-day constraint (drafts do not reserve
     student-facing dates).
+11. `011_bilingual_lesson_generation.sql` — administrator-approved reference materials, durable
+    generation jobs, versioned bilingual lesson drafts, token/cost tracking, review permission, and
+    explicit approval/publication status constraints.
 
 Migration 009 adds the versioned official-notification workflow. Create the configured Supabase
 Storage bucket (default `official-notifications`) as **private** before uploading documents; the
@@ -197,6 +200,36 @@ Scheduling endpoints:
   `PUT /api/v1/scheduling/me/calendar/{entry_id}/completion` records progress.
 - `GET /api/v1/scheduling/classes/{entry_id}/teaching-context` returns a teacher persona,
   official topic/subtopic clauses, and required teaching instructions.
+
+Migration 011 adds the bilingual lesson workflow. Administrators create and approve reference text
+before it can be used as factual context. Staff generate a lesson for a topic in the approved syllabus;
+teachers can only select personas and review lessons for currently assigned subjects. The service
+generates English and Telugu separately, validates the Pydantic response, checks subtopic coverage,
+source IDs/pages, section parity, numeric consistency and minimum Telugu depth, and stores each output
+as a new version. Quality checks do not prove factual correctness. A teacher or administrator must
+verify claims against the cited source pages, then explicitly approve and publish; only published
+current lessons are returned to students, without quiz correct answers or explanations.
+
+Lesson endpoints:
+
+- `POST /api/v1/admin/lessons/references` creates an unapproved source; `GET
+  /api/v1/admin/lessons/references` lists sources (teachers see approved sources only); admins approve
+  via `POST /api/v1/admin/lessons/references/{id}/approve`.
+- `GET /api/v1/admin/lessons/teacher-personas` returns active personas (teachers see only assigned
+  subjects).
+- `POST /api/v1/admin/lessons/generations` starts a lesson job; poll
+  `GET /api/v1/admin/lessons/generations/{job_id}` for progress and the resulting draft.
+- `GET /api/v1/admin/lessons` lists reviewable versions; `GET/PUT
+  /api/v1/admin/lessons/{lesson_id}` reads or edits a draft.
+- `POST /api/v1/admin/lessons/{lesson_id}/approve` and `/reject` record human decisions;
+  `POST /api/v1/admin/lessons/{lesson_id}/publish` publishes only an approved version and archives
+  the previously current version for that topic.
+- `GET /api/v1/lessons/active?syllabus_version_id=…&topic_id=…` returns the current
+  published lesson without answer-key fields.
+
+Generation currently runs through a process-local `ThreadPoolExecutor`. It persists job state and
+can requeue stale jobs when polled, but is not a shared/durable queue across application workers.
+PostgreSQL integration and RLS behavior require a configured `TEST_DATABASE_URL`.
 
 **Demonstration seed** (`backend/db/seeds/001_demo_seed.sql`) contains clearly identified
 `9a000000-*` demo UUIDs (admin/teacher/student profiles, one approved syllabus, two subjects,

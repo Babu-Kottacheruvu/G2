@@ -11,12 +11,9 @@ import {
   VerifyEmailPage,
 } from '@/features/auth';
 import { DashboardPage } from '@/features/dashboard';
+import { LessonStudioPage } from '@/features/lessons/pages/LessonStudioPage';
 import { ActiveSyllabusPage, AdminSyllabusPage } from '@/features/syllabus';
-import {
-  AdminSchedulingPage,
-  AdminTeachersPage,
-  StudentCalendarPage,
-} from '@/features/scheduling';
+import { AdminSchedulingPage, AdminTeachersPage, StudentCalendarPage } from '@/features/scheduling';
 import { AdminLayout, StudentLayout, TeacherLayout } from '@/layouts';
 import { ProtectedRoute } from './ProtectedRoute';
 import { paths } from './paths';
@@ -123,16 +120,7 @@ export function AppRoutes() {
               />
             }
           />
-          <Route
-            path={paths.teacher.lessons}
-            element={
-              <FeaturePlaceholder
-                title="Lessons"
-                description="Create and publish lesson material."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.teacher.lessons} element={<LessonStudioPage />} />
           <Route
             path={paths.teacher.quizzes}
             element={
@@ -172,6 +160,7 @@ export function AppRoutes() {
           <Route path={paths.admin.syllabus} element={<AdminSyllabusPage />} />
           <Route path={paths.admin.teachers} element={<AdminTeachersPage />} />
           <Route path={paths.admin.scheduling} element={<AdminSchedulingPage />} />
+          <Route path={paths.admin.lessons} element={<LessonStudioPage />} />
           <Route
             path={paths.admin.analytics}
             element={

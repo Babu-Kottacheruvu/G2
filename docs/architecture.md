@@ -50,7 +50,8 @@ HTTP request
   Auth endpoints are rate-limited with Flask-Limiter and return standardized `401`/`403` JSON errors.
 - `UserService.get_or_create_from_claims` resolves role and permissions from **trusted canonical DB
   records**: `public.profiles` joined to `public.roles` on PostgreSQL (including
-  `can_approve_content`, `can_publish_content`, `can_manage_users`, `can_manage_syllabus`). Self-registered
+  `can_approve_content`, `can_publish_content`, `can_manage_users`, `can_manage_syllabus`, and
+  `can_review_ai_lessons`). Self-registered
   identities receive the `student` role from the `handle_new_user` trigger; teacher/admin roles are assigned
   only through trusted DB/admin flows. Token claims (e.g. `app_metadata.role`) are **never** trusted.
   On local SQLite development a `users` table fallback provides role lookup.
@@ -93,10 +94,25 @@ HTTP request
   the previous active version. Configure `GROQ_API_KEY`, `SUPABASE_URL`,
   `SUPABASE_SERVICE_ROLE_KEY`, and a private `SUPABASE_STORAGE_BUCKET`; install Tesseract on the host
   for scanned pages.
+- **Bilingual lessons:** `app/modules/lessons/` builds versioned prompts from an approved syllabus,
+  active subject persona, official page text and administrator-approved references. English and Telugu
+  are generated in separate Groq calls, parsed against strict Pydantic schemas, then checked for
+  syllabus traceability, citations, bilingual section parity, numeric consistency and Telugu depth.
+  Generation jobs, versions, token usage and configured cost estimates are persisted. Drafts remain
+  unpublished until a teacher assigned to the subject or an administrator verifies the claims,
+  approves the lesson and explicitly publishes it. The student endpoint strips quiz answer keys.
+  The current worker uses an in-process `ThreadPoolExecutor`; deployments with multiple workers or
+  crash-resilient queue requirements should move this executor to a shared task queue.
 - **Other Supabase Storage:** lesson materials, question media, and profile images remain planned for
   Phase 3. `SUPABASE_SERVICE_ROLE_KEY` and `GROQ_API_KEY` are server-only.
-- **Groq API:** the official syllabus classifier uses `GROQ_SYLLABUS_MODEL`; other AI-engine
-  integrations remain planned for Phase 3.
+- **Groq API:** the official syllabus classifier uses `GROQ_SYLLABUS_MODEL`; lesson generation uses
+  `GROQ_LESSON_MODEL`, `GROQ_LESSON_MAX_COMPLETION_TOKENS`,
+  `LESSON_GENERATION_TIMEOUT_SECONDS`, `LESSON_GENERATION_MAX_ATTEMPTS`,
+  `LESSON_GENERATION_RETRY_BASE_SECONDS`, `LESSON_GENERATION_MAX_WORKERS`, and optional
+  `GROQ_INPUT_COST_PER_MILLION_USD` / `GROQ_OUTPUT_COST_PER_MILLION_USD` cost rates.
+
+Lesson endpoints are documented with migration 011 in [database.md](./database.md). AI output is
+never itself proof of factual accuracy: every generated version must receive human source review.
 
 ## Testing strategy
 
@@ -111,5 +127,5 @@ HTTP request
 | --- | --- |
 | 1 (done) | Project initialization, config, versioned API, logging, errors, health, protected routes, role layouts, tests |
 | 2 (done) | Supabase Auth UI + RBAC, RLS policies, canonical PostgreSQL schema; next: syllabus, subjects, teachers, scheduling, users/admin CRUD |
-| 3 | Lessons, classroom, quizzes, examinations, Groq AI engine, Supabase Storage |
+| 3 (in progress) | Bilingual Groq lesson generation, syllabus traceability and human review; classroom, quizzes and examinations remain |
 | 4 | Analytics dashboards, spaced-repetition revision, current affairs, admin tooling, CI/CD |

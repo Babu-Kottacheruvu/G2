@@ -32,6 +32,7 @@ export const paths = {
     syllabus: '/admin/syllabus',
     teachers: '/admin/teachers',
     scheduling: '/admin/scheduling',
+    lessons: '/admin/lessons',
     analytics: '/admin/analytics',
     settings: '/admin/settings',
   },

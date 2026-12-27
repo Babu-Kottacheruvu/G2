@@ -17,13 +17,17 @@ PERMISSION_KEYS = (
     "can_publish_content",
     "can_manage_users",
     "can_manage_syllabus",
+    "can_review_ai_lessons",
 )
 
 
 def permissions_for_role(role: str) -> dict[str, bool]:
     """Default permission set used only by the local SQLite development fallback."""
     allowed = role == "admin"
-    return {key: allowed for key in PERMISSION_KEYS}
+    return {
+        key: (role in {"admin", "teacher"} if key == "can_review_ai_lessons" else allowed)
+        for key in PERMISSION_KEYS
+    }
 
 
 class User(db.Model):  # type: ignore[name-defined, misc]
