@@ -37,9 +37,20 @@ class Settings(BaseSettings):
     supabase_anon_key: str | None = None
     supabase_service_role_key: str | None = None
     supabase_jwt_secret: str | None = None
+    supabase_jwt_audience: str = "authenticated"
+    auth_rate_limit: str = "30 per minute"
 
     groq_api_key: str | None = None
     groq_model: str = "llama-3.3-70b-versatile"
+    groq_syllabus_model: str = "llama-3.3-70b-versatile"
+
+    # Official APPSC notification extraction
+    supabase_storage_bucket: str = "official-notifications"
+    max_upload_bytes: int = 20 * 1024 * 1024
+    max_pdf_pages: int = 300
+    ocr_dpi: int = 200
+    tesseract_cmd: str | None = None
+    private_docs_dir: Path = PROJECT_ROOT / "instance" / "private_docs"
 
     log_level: str = "INFO"
     log_format: Literal["json", "console"] = "json"
@@ -57,6 +68,17 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must be set explicitly in production")
         if self.flask_env == "production" and not self.database_url:
             raise ValueError("DATABASE_URL must be set in production")
+        if self.flask_env == "production" and not (self.supabase_url or self.supabase_jwt_secret):
+            raise ValueError(
+                "SUPABASE_URL (JWKS) or SUPABASE_JWT_SECRET must be set in production"
+            )
+        if self.flask_env == "production" and not (
+            self.supabase_url and self.supabase_service_role_key
+        ):
+            raise ValueError(
+                "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for private "
+                "notification storage in production"
+            )
         return self
 
     @property

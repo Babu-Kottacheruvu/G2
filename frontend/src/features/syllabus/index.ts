@@ -1,1 +1,2 @@
-﻿// APPSC Group 2 syllabus tree, topics, and coverage tracking UI.
+﻿export { AdminSyllabusPage } from './pages/AdminSyllabusPage';
+export { ActiveSyllabusPage } from './pages/ActiveSyllabusPage';

@@ -31,7 +31,15 @@ from app.db_models.identity import (
     Profile,
     Role,
 )
-from app.db_models.syllabus import Subject, SyllabusTopic, SyllabusUnit, SyllabusVersion
+from app.db_models.syllabus import (
+    Subject,
+    SyllabusPaper,
+    SyllabusStage,
+    SyllabusSubtopic,
+    SyllabusTopic,
+    SyllabusUnit,
+    SyllabusVersion,
+)
 from app.db_models.teaching import (
     Lesson,
     LessonProgress,
@@ -48,9 +56,12 @@ CANONICAL_MODELS: tuple[type[object], ...] = (
     Notification,
     NotificationSyllabusVersion,
     SyllabusVersion,
+    SyllabusStage,
+    SyllabusPaper,
     Subject,
     SyllabusUnit,
     SyllabusTopic,
+    SyllabusSubtopic,
     Teacher,
     TeacherAssignment,
     Lesson,
@@ -106,6 +117,9 @@ __all__ = [
     "Role",
     "StudentAnswer",
     "Subject",
+    "SyllabusPaper",
+    "SyllabusStage",
+    "SyllabusSubtopic",
     "SyllabusTopic",
     "SyllabusUnit",
     "SyllabusVersion",

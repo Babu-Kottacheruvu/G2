@@ -508,3 +508,36 @@ def test_sqlalchemy_models_register_on_postgresql_app() -> None:
         assert len(profiles) >= 3
         assert all(p.id and p.role_id and p.email for p in profiles)
         db.session.remove()
+
+
+def test_auth_service_loads_role_from_trusted_profiles() -> None:
+    """Role/permissions come from canonical profiles/roles, never token claims."""
+    from app import create_app
+    from app.config.settings import Settings
+    from app.extensions.database import db
+
+    settings = Settings(
+        flask_env="testing",
+        secret_key="test-secret-key",
+        supabase_jwt_secret="test-supabase-jwt-secret",
+        database_url=DSN,
+        log_format="console",
+    )
+    app = create_app(settings)
+    user_service = app.extensions["user_service"]
+    with app.app_context():
+        for uid, email, expected_role in (
+            (ADMIN_ID, "admin@example.com", "admin"),
+            (TEACHER_ID, "teacher@example.com", "teacher"),
+            (STUDENT_ID, "student@example.com", "student"),
+        ):
+            # Deliberately claim admin in the token to prove it is ignored.
+            claims = {
+                "sub": uid,
+                "email": email,
+                "app_metadata": {"role": "admin"},
+            }
+            identity = user_service.get_or_create_from_claims(claims)
+            assert identity.role == expected_role
+            assert identity.supabase_uid == uid
+        db.session.remove()

@@ -2,8 +2,21 @@ import { Route, Routes } from 'react-router-dom';
 import { HomePage } from '@/app/pages/HomePage';
 import { NotFoundPage } from '@/app/pages/NotFoundPage';
 import { FeaturePlaceholder } from '@/components/ui';
-import { LoginPage, UnauthorizedPage } from '@/features/auth';
+import {
+  ForgotPasswordPage,
+  LoginPage,
+  RegisterPage,
+  ResetPasswordPage,
+  UnauthorizedPage,
+  VerifyEmailPage,
+} from '@/features/auth';
 import { DashboardPage } from '@/features/dashboard';
+import { ActiveSyllabusPage, AdminSyllabusPage } from '@/features/syllabus';
+import {
+  AdminSchedulingPage,
+  AdminTeachersPage,
+  StudentCalendarPage,
+} from '@/features/scheduling';
 import { AdminLayout, StudentLayout, TeacherLayout } from '@/layouts';
 import { ProtectedRoute } from './ProtectedRoute';
 import { paths } from './paths';
@@ -13,21 +26,17 @@ export function AppRoutes() {
     <Routes>
       <Route path={paths.home} element={<HomePage />} />
       <Route path={paths.login} element={<LoginPage />} />
+      <Route path={paths.register} element={<RegisterPage />} />
+      <Route path={paths.forgotPassword} element={<ForgotPasswordPage />} />
+      <Route path={paths.resetPassword} element={<ResetPasswordPage />} />
+      <Route path={paths.verifyEmail} element={<VerifyEmailPage />} />
       <Route path={paths.unauthorized} element={<UnauthorizedPage />} />
 
       <Route element={<ProtectedRoute requiredRole="student" />}>
         <Route element={<StudentLayout />}>
           <Route path={paths.student.dashboard} element={<DashboardPage role="student" />} />
-          <Route
-            path={paths.student.syllabus}
-            element={
-              <FeaturePlaceholder
-                title="Syllabus"
-                description="APPSC Group 2 syllabus explorer."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.student.calendar} element={<StudentCalendarPage />} />
+          <Route path={paths.student.syllabus} element={<ActiveSyllabusPage />} />
           <Route
             path={paths.student.subjects}
             element={
@@ -160,36 +169,9 @@ export function AppRoutes() {
               />
             }
           />
-          <Route
-            path={paths.admin.syllabus}
-            element={
-              <FeaturePlaceholder
-                title="Syllabus management"
-                description="Curriculum administration."
-                phase="Phase 2"
-              />
-            }
-          />
-          <Route
-            path={paths.admin.teachers}
-            element={
-              <FeaturePlaceholder
-                title="Teachers"
-                description="Faculty management."
-                phase="Phase 2"
-              />
-            }
-          />
-          <Route
-            path={paths.admin.scheduling}
-            element={
-              <FeaturePlaceholder
-                title="Scheduling"
-                description="Class timetables and slots."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.admin.syllabus} element={<AdminSyllabusPage />} />
+          <Route path={paths.admin.teachers} element={<AdminTeachersPage />} />
+          <Route path={paths.admin.scheduling} element={<AdminSchedulingPage />} />
           <Route
             path={paths.admin.analytics}
             element={

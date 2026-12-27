@@ -38,25 +38,44 @@ HTTP request
 
 ## Authentication & authorization
 
-- Supabase Auth issues JWTs (HS256 signed with `SUPABASE_JWT_SECRET`, `aud=authenticated`).
-- `app/common/security.py:decode_supabase_jwt` verifies signature, expiry, audience, and `sub`.
-- `require_auth` (`app/modules/auth/dependencies.py`) protects routes and attaches claims to `g.auth_claims`.
-- `UserService.get_or_create_from_claims` synchronizes the Supabase identity into the local `users` table.
-- Roles (`student`, `teacher`, `admin`) are taken from server-controlled `app_metadata.role`, never from
-  client-provided payloads.
-- Supabase **Row Level Security** should be enabled on all user-owned tables; server-side admin
-  operations use `SUPABASE_SERVICE_ROLE_KEY`, which is never shipped to the browser.
+- **Supabase Auth is the only identity provider**: sign-up, sign-in, email verification, password reset,
+  refresh, and sign-out are performed with `@supabase/supabase-js` (PKCE flow). No second password store
+  exists in the Flask database.
+- `app/common/security.py:decode_supabase_jwt` verifies access tokens via the Supabase **JWKS** endpoint
+  (`SUPABASE_URL/auth/v1/.well-known/jwks.json`, asymmetric algorithms), enforcing `exp`, `sub`, `iat`,
+  `aud=authenticated`, and issuer. An HS256 fallback using `SUPABASE_JWT_SECRET` is only active when the
+  secret is explicitly configured (local development/testing).
+- `require_auth`, `require_roles(...)` and `require_permission(...)` (`app/modules/auth/dependencies.py`)
+  protect routes, verify the bearer token, load `g.current_user`, and enforce trusted DB authorization.
+  Auth endpoints are rate-limited with Flask-Limiter and return standardized `401`/`403` JSON errors.
+- `UserService.get_or_create_from_claims` resolves role and permissions from **trusted canonical DB
+  records**: `public.profiles` joined to `public.roles` on PostgreSQL (including
+  `can_approve_content`, `can_publish_content`, `can_manage_users`, `can_manage_syllabus`). Self-registered
+  identities receive the `student` role from the `handle_new_user` trigger; teacher/admin roles are assigned
+  only through trusted DB/admin flows. Token claims (e.g. `app_metadata.role`) are **never** trusted.
+  On local SQLite development a `users` table fallback provides role lookup.
+- Disabled accounts (`profiles.is_active = false` / `deleted_at` set) are denied with `403 account_disabled`.
+- Supabase JWTs are stateless: `/api/v1/auth/logout` acknowledges logout, while actual revocation happens
+  in Supabase (`signOut`) and the client clears in-memory/tab session state.
+- Supabase **Row Level Security** is enabled on all managed tables; server-side grading/audit/publishing
+  operations use the `service_role` key, which is never shipped to the browser.
 
 ## Frontend architecture
 
 - **Feature-based modules:** `src/features/<feature>/` contains its own `api/`, `hooks/`, `components/`,
   `pages/`, and `schemas/`. Shared primitives live in `src/components/ui/`.
 - **Server state:** TanStack Query with typed services from `src/services/`; 4xx errors are not retried.
-- **Client state:** Zustand (`src/stores/authStore.ts`) holds the in-session access token and current user.
+- **Client state:** Zustand (`src/stores/authStore.ts`) holds the access token and DB-trusted user in
+  memory. `src/lib/supabase.ts` uses a custom storage adapter backed by `sessionStorage` + an in-memory
+  fallback (never `localStorage`), with `autoRefreshToken: true` and PKCE, so a tab reload can restore and
+  refresh the session without persisting tokens across browser restarts.
 - **API client:** `src/services/apiClient.ts` centralizes Axios interceptors for bearer tokens,
   `X-Request-ID`, 401 session clearing, and `AppClientError` normalization (`src/utils/errors.ts`).
   All responses use the `ApiSuccessBody<T>` envelope and the client unwraps `data`.
-- **Routing & guards:** `src/routes/ProtectedRoute.tsx` verifies the session via `/api/v1/auth/me`
+- **Auth lifecycle:** `AuthProvider` restores the Supabase session on mount, syncs the trusted user via
+  `/api/v1/auth/me`, and subscribes to `onAuthStateChange` for sign-in, token refresh, and sign-out.
+  Auth pages: `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`.
+- **Routing & guards:** `src/routes/ProtectedRoute.tsx` requires a restored session plus DB-backed role
   before rendering role-scoped layouts (`StudentLayout`, `TeacherLayout`, `AdminLayout`).
 - **Responsive shell:** `AppShell` provides a fixed sidebar on desktop and an animated drawer on mobile.
 - **PWA:** `vite-plugin-pwa` generates the service worker and web app manifest; API calls use
@@ -66,9 +85,18 @@ HTTP request
 
 - **PostgreSQL / Supabase:** primary relational store via SQLAlchemy; connection string supplied by
   `DATABASE_URL`. Local development defaults to SQLite so the foundation runs without external services.
-- **Supabase Storage:** planned for lesson materials, question media, and profile images (Phase 3).
-- **Groq API:** planned under `app/modules/ai_engine/` with service-layer isolation and timeouts (Phase 3).
-  `GROQ_API_KEY` is server-only.
+- **Official APPSC notifications:** `app/modules/official_syllabus/` validates and stores original PDFs
+  in a private Supabase Storage bucket, extracts page text with PyMuPDF and Tesseract OCR fallback,
+  classifies the syllabus with Groq, and validates source wording with Pydantic-backed drafts.
+  Administrators review drafts, correct page transcriptions and syllabus wording in `/admin/syllabus`;
+  critical source mismatches must be corrected before approval creates an immutable version and archives
+  the previous active version. Configure `GROQ_API_KEY`, `SUPABASE_URL`,
+  `SUPABASE_SERVICE_ROLE_KEY`, and a private `SUPABASE_STORAGE_BUCKET`; install Tesseract on the host
+  for scanned pages.
+- **Other Supabase Storage:** lesson materials, question media, and profile images remain planned for
+  Phase 3. `SUPABASE_SERVICE_ROLE_KEY` and `GROQ_API_KEY` are server-only.
+- **Groq API:** the official syllabus classifier uses `GROQ_SYLLABUS_MODEL`; other AI-engine
+  integrations remain planned for Phase 3.
 
 ## Testing strategy
 
@@ -82,6 +110,6 @@ HTTP request
 | Phase | Scope |
 | --- | --- |
 | 1 (done) | Project initialization, config, versioned API, logging, errors, health, protected routes, role layouts, tests |
-| 2 | Supabase Auth UI, RLS policies, syllabus, subjects, teachers, scheduling, users/admin CRUD |
+| 2 (done) | Supabase Auth UI + RBAC, RLS policies, canonical PostgreSQL schema; next: syllabus, subjects, teachers, scheduling, users/admin CRUD |
 | 3 | Lessons, classroom, quizzes, examinations, Groq AI engine, Supabase Storage |
 | 4 | Analytics dashboards, spaced-repetition revision, current affairs, admin tooling, CI/CD |

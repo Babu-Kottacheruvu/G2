@@ -1,9 +1,13 @@
-import { useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { useMemo, useState, type ReactNode } from 'react';
+import { NavLink, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { GraduationCap, LogOut, Menu, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuthStore } from '@/stores/authStore';
+import { authService } from '@/features/auth/api/authService';
+import { supabaseAuth } from '@/features/auth/api/supabaseAuth';
+import { paths } from '@/routes/paths';
+import { isSupabaseConfigured } from '@/lib/env';
 
 export interface NavItem {
   label: string;
@@ -18,8 +22,27 @@ interface AppShellProps {
 
 export function AppShell({ navItems, roleLabel, children }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const clearSession = useAuthStore((state) => state.clearSession);
   const user = useAuthStore((state) => state.user);
+  const navigate = useNavigate();
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      if (isSupabaseConfigured) {
+        // Best-effort backend acknowledgement; Supabase signOut revokes the real session.
+        await authService.logout().catch(() => undefined);
+        await supabaseAuth.signOut();
+      }
+    } catch {
+      // Local sign-out still proceeds.
+    } finally {
+      clearSession();
+      setSigningOut(false);
+      navigate(paths.login, { replace: true });
+    }
+  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col">
@@ -64,17 +87,21 @@ export function AppShell({ navItems, roleLabel, children }: AppShellProps) {
         <p className="truncate text-xs font-medium text-slate-700">
           {user?.email ?? 'Authenticated user'}
         </p>
+        <p className="truncate text-[11px] text-slate-500">{user?.role ?? ''}</p>
         <button
           type="button"
-          onClick={clearSession}
-          className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-red-600"
+          onClick={() => void handleSignOut()}
+          disabled={signingOut}
+          className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-red-600 disabled:opacity-60"
         >
           <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-          Sign out
+          {signingOut ? 'Signing out...' : 'Sign out'}
         </button>
       </div>
     </div>
   );
+
+  const mainLabel = useMemo(() => `${roleLabel} workspace`, [roleLabel]);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -130,7 +157,7 @@ export function AppShell({ navItems, roleLabel, children }: AppShellProps) {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span className="text-sm font-semibold text-slate-800">{roleLabel} workspace</span>
+          <span className="text-sm font-semibold text-slate-800">{mainLabel}</span>
         </header>
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>
       </div>

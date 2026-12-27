@@ -4,6 +4,7 @@ import { AppShell, type NavItem } from './AppShell';
 
 const studentNav: readonly NavItem[] = [
   { label: 'Dashboard', to: paths.student.dashboard },
+  { label: 'Calendar', to: paths.student.calendar },
   { label: 'Syllabus', to: paths.student.syllabus },
   { label: 'Subjects', to: paths.student.subjects },
   { label: 'Classroom', to: paths.student.classroom },

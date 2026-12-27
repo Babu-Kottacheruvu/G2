@@ -163,6 +163,40 @@ Migration order:
 6. `006_engagement_and_content.sql` — revision, bookmarks, current affairs, reviews, audit logs
 7. `007_rls_policies.sql` — `SECURITY DEFINER` helpers, RLS enablement, policies
 8. `008_grants_and_security.sql` — least-privilege grants and safe student-facing views
+9. `009_official_notification_extraction.sql` — private notification metadata, page extraction,
+   editable syllabus drafts, warnings, approved version snapshots, and canonical stage/paper/subtopic
+   provenance; draft access is restricted to syllabus administrators.
+10. `010_teacher_syllabus_scheduling.sql` — fictional bilingual AI teacher personas, syllabus-topic
+    prerequisites, schedule drafts and revisions, topic-backed class entries, student completion
+    tracking, row-level security, and the one-active-class-per-day constraint (drafts do not reserve
+    student-facing dates).
+
+Migration 009 adds the versioned official-notification workflow. Create the configured Supabase
+Storage bucket (default `official-notifications`) as **private** before uploading documents; the
+Flask API accesses it using the server-only service-role key.
+
+Migration 010 adds syllabus-aware scheduling. Admins create an active fictional AI teacher persona
+for each assigned subject, then preview a schedule using the active approved syllabus version and
+exam/start dates. The planner includes every topic and subtopic, respects prerequisites and blocked
+dates, and reports unscheduled topics rather than omitting them. It reserves the five calendar days
+before the exam for revision and mock activities. A draft is not student-visible; publishing
+revalidates feasibility and atomically archives any replaced plan. Student completion is tracked per
+profile and scheduled topic. The teaching-context endpoint carries official wording and mandatory
+English/Telugu, recap, and quiz guidance to downstream lesson generation.
+
+Scheduling endpoints:
+
+- `GET/POST /api/v1/admin/teachers` and `PUT /api/v1/admin/teachers/{id}` manage fictional personas.
+- `PUT /api/v1/admin/scheduling/versions/{version_id}/topics/{topic_id}/dependencies` updates
+  prerequisites.
+- `POST /api/v1/admin/scheduling/preview` creates a draft and returns feasibility/conflicts.
+- `GET /api/v1/admin/scheduling/plans` and `/plans/{id}` inspect current and historical plans.
+- `POST /api/v1/admin/scheduling/plans/{id}/recalculate` refreshes a draft;
+  `POST /api/v1/admin/scheduling/plans/{id}/publish` publishes only a feasible plan.
+- `GET /api/v1/scheduling/me/calendar` returns student classes and topic coverage;
+  `PUT /api/v1/scheduling/me/calendar/{entry_id}/completion` records progress.
+- `GET /api/v1/scheduling/classes/{entry_id}/teaching-context` returns a teacher persona,
+  official topic/subtopic clauses, and required teaching instructions.
 
 **Demonstration seed** (`backend/db/seeds/001_demo_seed.sql`) contains clearly identified
 `9a000000-*` demo UUIDs (admin/teacher/student profiles, one approved syllabus, two subjects,

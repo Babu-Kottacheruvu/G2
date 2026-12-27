@@ -23,7 +23,17 @@ class UserRepository:
         stmt = select(User).where(User.supabase_uid == supabase_uid)
         return self._session.execute(stmt).scalar_one_or_none()
 
+    def get_by_email(self, email: str) -> User | None:
+        stmt = select(User).where(User.email == email)
+        return self._session.execute(stmt).scalar_one_or_none()
+
     def add(self, user: User) -> User:
+        self._session.add(user)
+        self._session.commit()
+        self._session.refresh(user)
+        return user
+
+    def save(self, user: User) -> User:
         self._session.add(user)
         self._session.commit()
         self._session.refresh(user)

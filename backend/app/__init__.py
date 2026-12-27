@@ -10,8 +10,11 @@ from app.common.errors import register_exception_handlers
 from app.config.settings import Settings, get_settings
 from app.extensions import init_extensions
 from app.extensions.database import db
+from app.extensions.limiter import limiter
 from app.middleware import register_middleware
 from app.modules.auth.service import AuthService
+from app.modules.official_syllabus import NotificationExtractionService
+from app.modules.scheduling import SchedulingService
 from app.modules.users import UserRepository, UserService
 from app.modules.users.models import User  # noqa: F401 - register model with SQLAlchemy metadata
 
@@ -41,6 +44,10 @@ def create_app(settings: Settings | None = None) -> Flask:
         LOG_LEVEL=settings.log_level,
         LOG_FORMAT=settings.log_format,
         SETTINGS=settings,
+        MAX_CONTENT_LENGTH=settings.max_upload_bytes + 1024 * 1024,
+        RATELIMIT_DEFAULT="200 per hour",
+        RATELIMIT_STORAGE_URI="memory://",
+        RATELIMIT_HEADERS_ENABLED=True,
     )
 
     CORS(app, resources={r"/api/*": {"origins": settings.cors_origins}})
@@ -51,6 +58,10 @@ def create_app(settings: Settings | None = None) -> Flask:
     # Composition root: explicit dependency injection of services.
     app.extensions["user_service"] = UserService(UserRepository(db.session))
     app.extensions["auth_service"] = AuthService(settings)
+    app.extensions["notification_extraction_service"] = NotificationExtractionService(settings)
+    app.extensions["scheduling_service"] = SchedulingService()
 
     register_api(app)
+    # Expose limiter for blueprint decorators (already initialized by init_extensions).
+    app.extensions.setdefault("limiter", limiter)
     return app

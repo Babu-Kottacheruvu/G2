@@ -108,6 +108,11 @@ def main() -> int:
             "SELECT 'CREATE DATABASE group2_academy' WHERE NOT EXISTS "
             "(SELECT 1 FROM pg_database WHERE datname = 'group2_academy')\n\\gexec",
             "GRANT anon, authenticated, service_role TO postgres",
+            # Validation always starts from a clean database so fixed demo UUIDs never collide.
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = 'group2_academy' AND pid <> pg_backend_pid()",
+            "DROP DATABASE IF EXISTS group2_academy",
+            "CREATE DATABASE group2_academy",
         )
 
         env = {**os.environ, "TEST_DATABASE_URL": DSN, "DATABASE_URL": DSN}

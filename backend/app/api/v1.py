@@ -6,11 +6,20 @@ from flask import Blueprint, Flask
 
 from app.api import health
 from app.modules.auth import routes as auth_routes
+from app.modules.official_syllabus import routes as official_syllabus_routes
+from app.modules.scheduling import routes as scheduling_routes
 
 api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
 
 api_v1_bp.register_blueprint(health.health_bp, url_prefix="/health")
 api_v1_bp.register_blueprint(auth_routes.auth_bp, url_prefix="/auth")
+api_v1_bp.register_blueprint(
+    official_syllabus_routes.admin_notifications_bp, url_prefix="/admin/notifications"
+)
+api_v1_bp.register_blueprint(official_syllabus_routes.syllabus_bp, url_prefix="/syllabus")
+api_v1_bp.register_blueprint(scheduling_routes.admin_teachers_bp, url_prefix="/admin/teachers")
+api_v1_bp.register_blueprint(scheduling_routes.admin_scheduling_bp, url_prefix="/admin/scheduling")
+api_v1_bp.register_blueprint(scheduling_routes.student_scheduling_bp, url_prefix="/scheduling")
 
 
 def register_api(app: Flask) -> None:

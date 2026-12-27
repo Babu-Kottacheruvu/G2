@@ -3,6 +3,7 @@ Flask==3.1.0
 Flask-SQLAlchemy==3.1.1
 Flask-Migrate==4.0.7
 Flask-CORS==5.0.0
+Flask-Limiter==3.9.2
 gunicorn==23.0.0
 
 # Configuration & validation
@@ -18,6 +19,11 @@ PyJWT==2.10.1
 supabase==2.9.1
 groq==0.14.0
 httpx>=0.27,<0.28
+
+# Official notification PDF extraction & OCR
+PyMuPDF==2.3
+pytesseract==0.3.13
+Pillow==13.0.0
 
 # Logging
 structlog==24.4.0

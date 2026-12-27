@@ -1,10 +1,15 @@
 export const paths = {
   home: '/',
   login: '/login',
+  register: '/register',
+  forgotPassword: '/forgot-password',
+  resetPassword: '/reset-password',
+  verifyEmail: '/verify-email',
   unauthorized: '/unauthorized',
   notFound: '*',
   student: {
     dashboard: '/student/dashboard',
+    calendar: '/student/calendar',
     syllabus: '/student/syllabus',
     subjects: '/student/subjects',
     classroom: '/student/classroom',

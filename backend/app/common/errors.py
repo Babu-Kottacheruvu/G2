@@ -56,6 +56,11 @@ class ForbiddenError(AppError):
     code = "forbidden"
 
 
+class TooManyRequestsError(AppError):
+    status_code = 429
+    code = "rate_limit_exceeded"
+
+
 class NotFoundError(AppError):
     status_code = 404
     code = "not_found"

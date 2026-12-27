@@ -1,44 +1,33 @@
 import { create } from 'zustand';
 import type { User } from '@/types';
 
-const TOKEN_KEY = 'g2aa.access_token';
-
-function readStoredToken(): string | null {
-  try {
-    return sessionStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
 interface AuthState {
   accessToken: string | null;
   user: User | null;
-  setSession: (accessToken: string, user?: User) => void;
-  setUser: (user: User) => void;
+  isInitialized: boolean;
+  setSession: (accessToken: string | null, user?: User | null) => void;
+  setUser: (user: User | null) => void;
+  setInitialized: (value: boolean) => void;
   clearSession: () => void;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
-  accessToken: readStoredToken(),
+  accessToken: null,
   user: null,
+  isInitialized: false,
   setSession: (accessToken, user) => {
-    try {
-      sessionStorage.setItem(TOKEN_KEY, accessToken);
-    } catch {
-      // Storage may be blocked (private browsing); keep token in memory only.
-    }
-    set((state) => ({ accessToken, user: user ?? state.user }));
+    set((state) => ({
+      accessToken,
+      user: user === undefined ? state.user : user,
+    }));
   },
   setUser: (user) => {
     set({ user });
   },
+  setInitialized: (value) => {
+    set({ isInitialized: value });
+  },
   clearSession: () => {
-    try {
-      sessionStorage.removeItem(TOKEN_KEY);
-    } catch {
-      // Ignore storage errors.
-    }
     set({ accessToken: null, user: null });
   },
 }));
