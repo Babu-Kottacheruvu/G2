@@ -194,14 +194,14 @@ def save_answers(attempt_id: str) -> tuple[Response, int]:
 @require_roles("student")
 def submit_attempt(attempt_id: str) -> tuple[Response, int]:
     payload = _parse(AttemptSubmitRequest)
-    return success_response(
-        _service().submit_attempt(
-            str(g.current_user.id),
-            attempt_id,
-            payload.submission_key,
-        ),
-        message="Assessment submitted and graded",
+    profile_id = str(g.current_user.id)
+    result = _service().submit_attempt(
+        profile_id,
+        attempt_id,
+        payload.submission_key,
     )
+    current_app.extensions["student_learning_service"].sync_revision_tasks(profile_id)
+    return success_response(result, message="Assessment submitted and graded")
 
 
 @student_assessments_bp.get("/analytics")

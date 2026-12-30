@@ -193,6 +193,8 @@ Migration order:
 13. `013_quiz_mock_assessment_system.sql` — versioned question-bank items and source provenance,
     human verification state, configurable assessment definitions, immutable attempt snapshots,
     server-only answer keys, and idempotent submission records.
+14. `014_student_dashboard_revision.sql` — student-owned revision schedules, server-timed review
+    history, due reminders, and uniqueness preventing duplicate active topic reviews.
 
 Migration 009 adds the versioned official-notification workflow. Create the configured Supabase
 Storage bucket (default `official-notifications`) as **private** before uploading documents; the
@@ -295,6 +297,20 @@ Assessment endpoints:
   `PUT /api/v1/assessments/attempts/{id}/answers` saves responses and review flags;
   `POST /api/v1/assessments/attempts/{id}/submit` grades on the server.
 - `GET /api/v1/assessments/analytics` returns topic/subject performance and attempt history.
+
+Student learning endpoints:
+
+- `GET /api/v1/learning/dashboard` and `GET /api/v1/learning/analytics` calculate syllabus coverage,
+  completed/pending topics, subject and topic accuracy, assessment scores, mock results, study time,
+  and trends from the authenticated student's saved records.
+- `POST /api/v1/learning/revision/sync` creates first reviews for confirmed topic completions and
+  updates pending priorities using quiz evidence, time since review, syllabus metadata, and the exam
+  date. A partial unique index prevents duplicate pending reviews per student/topic.
+- `POST /api/v1/learning/revision/tasks/{id}/start` and `/complete` record server-timed review
+  duration and history. The next interval follows 1/3/7/14/30 days, adjusted by performance and
+  scheduled before the exam. Student task/history/reminder queries are filtered by profile ID.
+- Weak-area status is derived from completed attempts only. Areas below configured evidence counts
+  remain insufficient-data rather than being classified as weak.
 
 **Demonstration seed** (`backend/db/seeds/001_demo_seed.sql`) contains clearly identified
 `9a000000-*` demo UUIDs (admin/teacher/student profiles, one approved syllabus, two subjects,

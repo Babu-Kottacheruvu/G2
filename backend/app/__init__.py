@@ -18,6 +18,7 @@ from app.modules.auth.service import AuthService
 from app.modules.lessons.service import LessonGenerationService
 from app.modules.official_syllabus import NotificationExtractionService
 from app.modules.quizzes.service import AssessmentService
+from app.modules.revision.service import StudentLearningService
 from app.modules.scheduling import SchedulingService
 from app.modules.users import UserRepository, UserService
 from app.modules.users.models import User  # noqa: F401 - register model with SQLAlchemy metadata
@@ -66,6 +67,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.extensions["scheduling_service"] = SchedulingService()
     app.extensions["lesson_generation_service"] = LessonGenerationService(settings)
     app.extensions["assessment_service"] = AssessmentService(settings)
+    app.extensions["student_learning_service"] = StudentLearningService(settings)
     app.extensions["lesson_generation_executor"] = ThreadPoolExecutor(
         max_workers=settings.lesson_generation_max_workers,
         thread_name_prefix="lesson-generation",

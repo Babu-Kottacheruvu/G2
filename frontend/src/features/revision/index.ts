@@ -1,1 +1,1 @@
-﻿// Spaced-repetition queue and revision planner.
+export { StudentRevisionPage } from './pages/StudentRevisionPage';

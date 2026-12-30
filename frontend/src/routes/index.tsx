@@ -11,6 +11,8 @@ import {
   VerifyEmailPage,
 } from '@/features/auth';
 import { DashboardPage } from '@/features/dashboard';
+import { StudentDashboardPage } from '@/features/dashboard/pages/StudentDashboardPage';
+import { StudentRevisionPage } from '@/features/revision';
 import { LessonStudioPage } from '@/features/lessons/pages/LessonStudioPage';
 import { ActiveSyllabusPage, AdminSyllabusPage } from '@/features/syllabus';
 import { AdminSchedulingPage, AdminTeachersPage, StudentCalendarPage } from '@/features/scheduling';
@@ -39,7 +41,7 @@ export function AppRoutes() {
 
       <Route element={<ProtectedRoute requiredRole="student" />}>
         <Route element={<StudentLayout />}>
-          <Route path={paths.student.dashboard} element={<DashboardPage role="student" />} />
+          <Route path={paths.student.dashboard} element={<StudentDashboardPage />} />
           <Route path={paths.student.calendar} element={<StudentCalendarPage />} />
           <Route path={paths.student.syllabus} element={<ActiveSyllabusPage />} />
           <Route
@@ -57,16 +59,7 @@ export function AppRoutes() {
           <Route path={paths.student.examinations} element={<StudentAssessmentsPage />} />
           <Route path={paths.student.assessmentAttempt} element={<AssessmentAttemptPage />} />
           <Route path={paths.student.analytics} element={<StudentAnalyticsPage />} />
-          <Route
-            path={paths.student.revision}
-            element={
-              <FeaturePlaceholder
-                title="Revision"
-                description="Spaced-repetition revision plans."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.student.revision} element={<StudentRevisionPage />} />
           <Route
             path={paths.student.currentAffairs}
             element={

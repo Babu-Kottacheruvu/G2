@@ -296,14 +296,14 @@ def update_classroom_progress(schedule_entry_id: str) -> tuple[Response, int]:
 @require_roles("student")
 def complete_classroom(schedule_entry_id: str) -> tuple[Response, int]:
     payload = _parse(ClassroomCompletionRequest)
-    return success_response(
-        _service().complete_classroom(
-            str(g.current_user.id),
-            schedule_entry_id,
-            confirmed=payload.confirmed,
-        ),
-        message="Lesson completed; topic quiz unlocked",
+    profile_id = str(g.current_user.id)
+    result = _service().complete_classroom(
+        profile_id,
+        schedule_entry_id,
+        confirmed=payload.confirmed,
     )
+    current_app.extensions["student_learning_service"].sync_revision_tasks(profile_id)
+    return success_response(result, message="Lesson completed; topic quiz unlocked")
 
 
 @student_lessons_bp.get("/classroom/<schedule_entry_id>/quiz")

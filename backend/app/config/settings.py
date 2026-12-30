@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     lesson_generation_max_attempts: int = Field(default=3, ge=1, le=5)
     lesson_generation_retry_base_seconds: float = Field(default=1.0, ge=0.1, le=10)
     lesson_generation_max_workers: int = Field(default=2, ge=1, le=8)
+    analytics_weak_min_questions: int = Field(default=5, ge=1, le=100)
+    analytics_weak_min_assessments: int = Field(default=2, ge=1, le=20)
+    analytics_weak_min_confidence: float = Field(default=0.7, ge=0, le=1)
+    analytics_weak_accuracy_threshold: float = Field(default=60, ge=0, le=100)
     groq_input_cost_per_million_usd: float | None = Field(default=None, ge=0)
     groq_output_cost_per_million_usd: float | None = Field(default=None, ge=0)
 

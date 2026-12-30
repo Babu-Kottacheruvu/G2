@@ -125,6 +125,32 @@ backend grades attempts and serves review/analytics. No APPSC marking scheme or 
 seeded by default. Apply canonical migration `013_quiz_mock_assessment_system.sql` after migrations
 001–012 before using this feature with Supabase PostgreSQL.
 
+## Student dashboard and intelligent revision
+
+The student dashboard and learning analytics use the active approved syllabus, explicitly confirmed
+classroom completions, and submitted or expired server-graded assessment attempts. Weak areas are
+classified only after the configured minimum answered-question count, assessment count, confidence,
+and accuracy threshold are met. Those thresholds are configurable with
+`ANALYTICS_WEAK_MIN_QUESTIONS`, `ANALYTICS_WEAK_MIN_ASSESSMENTS`,
+`ANALYTICS_WEAK_MIN_CONFIDENCE`, and `ANALYTICS_WEAK_ACCURACY_THRESHOLD`.
+
+Completed topics receive a persisted first review due in one day; successful reviews advance through
+3, 7, 14, and 30-day intervals. Low quiz performance shortens or resets the interval. Review time is
+measured from server-recorded start and completion timestamps. Apply
+`014_student_dashboard_revision.sql` after migrations 001–013 when using Supabase PostgreSQL.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/learning/dashboard` | Student-specific dashboard, progress, activity, results, and revision tasks |
+| GET | `/api/v1/learning/analytics` | Coverage, answer and mock metrics, trends, and evidence-qualified weak areas |
+| POST | `/api/v1/learning/revision/sync` | Idempotently reconcile reviews against completed topics and current performance |
+| GET | `/api/v1/learning/revision/tasks` | List the authenticated student’s pending tasks, optionally by date |
+| POST | `/api/v1/learning/revision/tasks/{id}/start` | Start a server-timed review |
+| POST | `/api/v1/learning/revision/tasks/{id}/complete` | Save review outcome and schedule the next interval |
+| GET | `/api/v1/learning/revision/history` | Read the authenticated student’s review history |
+| GET | `/api/v1/learning/revision/notifications` | List due in-app revision reminders |
+| PUT | `/api/v1/learning/revision/notifications/{id}/read` | Mark an owned reminder as read |
+
 ## API response contract
 
 Success:
