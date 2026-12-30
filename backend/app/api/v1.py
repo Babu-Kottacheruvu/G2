@@ -8,6 +8,7 @@ from app.api import health
 from app.modules.auth import routes as auth_routes
 from app.modules.lessons import routes as lesson_routes
 from app.modules.official_syllabus import routes as official_syllabus_routes
+from app.modules.quizzes import routes as quiz_routes
 from app.modules.scheduling import routes as scheduling_routes
 
 api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
@@ -23,6 +24,9 @@ api_v1_bp.register_blueprint(scheduling_routes.admin_scheduling_bp, url_prefix="
 api_v1_bp.register_blueprint(scheduling_routes.student_scheduling_bp, url_prefix="/scheduling")
 api_v1_bp.register_blueprint(lesson_routes.admin_lessons_bp, url_prefix="/admin/lessons")
 api_v1_bp.register_blueprint(lesson_routes.student_lessons_bp, url_prefix="/lessons")
+api_v1_bp.register_blueprint(quiz_routes.admin_question_bank_bp, url_prefix="/admin/question-bank")
+api_v1_bp.register_blueprint(quiz_routes.admin_assessments_bp, url_prefix="/admin/assessments")
+api_v1_bp.register_blueprint(quiz_routes.student_assessments_bp, url_prefix="/assessments")
 
 
 def register_api(app: Flask) -> None:

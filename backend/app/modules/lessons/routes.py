@@ -12,9 +12,12 @@ from werkzeug.local import LocalProxy
 from app.common.errors import BadRequestError, ValidationError
 from app.common.responses import success_response
 from app.extensions.limiter import limiter
-from app.modules.auth.dependencies import require_auth, require_permission, require_roles
+from app.modules.auth.dependencies import require_permission, require_roles
 from app.modules.lessons.schemas import (
     ApprovedReferenceCreate,
+    ClassroomCompletionRequest,
+    ClassroomProgressUpdate,
+    ClassroomQuizSubmission,
     LessonEditRequest,
     LessonGenerationRequest,
     LessonReviewRequest,
@@ -239,13 +242,94 @@ def publish_lesson(lesson_id: str) -> tuple[Response, int]:
 
 @student_lessons_bp.get("/active")
 @limiter.limit("60 per minute")
-@require_auth
+@require_roles("student")
 def active_lesson() -> tuple[Response, int]:
     version_id = request.args.get("syllabus_version_id")
     topic_id = request.args.get("topic_id")
     if not version_id or not topic_id:
         raise BadRequestError("syllabus_version_id and topic_id are required")
-    return success_response(_service().active_lesson(version_id, topic_id))
+    return success_response(
+        _service().active_lesson(str(g.current_user.id), version_id, topic_id)
+    )
+
+
+@student_lessons_bp.get("/classroom")
+@limiter.limit("60 per minute")
+@require_roles("student")
+def classroom_entries() -> tuple[Response, int]:
+    return success_response(_service().list_classroom_entries(str(g.current_user.id)))
+
+
+@student_lessons_bp.get("/classroom/<schedule_entry_id>")
+@limiter.limit("60 per minute")
+@require_roles("student")
+def classroom_detail(schedule_entry_id: str) -> tuple[Response, int]:
+    language = request.args.get("language", "en")
+    if language not in {"en", "te"}:
+        raise BadRequestError("language must be 'en' or 'te'")
+    return success_response(
+        _service().get_classroom(
+            str(g.current_user.id),
+            schedule_entry_id,
+            language,
+        )
+    )
+
+
+@student_lessons_bp.put("/classroom/<schedule_entry_id>/progress")
+@limiter.limit("60 per minute")
+@require_roles("student")
+def update_classroom_progress(schedule_entry_id: str) -> tuple[Response, int]:
+    payload = _parse(ClassroomProgressUpdate)
+    return success_response(
+        _service().save_classroom_progress(
+            str(g.current_user.id),
+            schedule_entry_id,
+            payload,
+        ),
+        message="Classroom progress saved",
+    )
+
+
+@student_lessons_bp.post("/classroom/<schedule_entry_id>/complete")
+@limiter.limit("20 per minute")
+@require_roles("student")
+def complete_classroom(schedule_entry_id: str) -> tuple[Response, int]:
+    payload = _parse(ClassroomCompletionRequest)
+    return success_response(
+        _service().complete_classroom(
+            str(g.current_user.id),
+            schedule_entry_id,
+            confirmed=payload.confirmed,
+        ),
+        message="Lesson completed; topic quiz unlocked",
+    )
+
+
+@student_lessons_bp.get("/classroom/<schedule_entry_id>/quiz")
+@limiter.limit("30 per minute")
+@require_roles("student")
+def get_classroom_quiz(schedule_entry_id: str) -> tuple[Response, int]:
+    return success_response(
+        _service().classroom_quiz(
+            str(g.current_user.id),
+            schedule_entry_id,
+        )
+    )
+
+
+@student_lessons_bp.post("/classroom/<schedule_entry_id>/quiz")
+@limiter.limit("20 per minute")
+@require_roles("student")
+def submit_classroom_quiz(schedule_entry_id: str) -> tuple[Response, int]:
+    payload = _parse(ClassroomQuizSubmission)
+    return success_response(
+        _service().classroom_quiz(
+            str(g.current_user.id),
+            schedule_entry_id,
+            payload.answers,
+        )
+    )
 
 
 __all__ = ["admin_lessons_bp", "student_lessons_bp"]

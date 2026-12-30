@@ -129,6 +129,40 @@ class LessonReviewRequest(StrictLessonModel):
     reviewer_note: str | None = Field(default=None, max_length=2000)
 
 
+class ClassroomProgressUpdate(StrictLessonModel):
+    reviewed_section_keys: list[str] = Field(max_length=40)
+    completed_section_keys: list[str] = Field(max_length=40)
+    bookmarked: bool = False
+    bookmarked_section_keys: list[str] = Field(max_length=40)
+    important_section_keys: list[str] = Field(max_length=40)
+    personal_notes: dict[str, str] = Field(default_factory=dict, max_length=40)
+
+    @model_validator(mode="after")
+    def validate_progress_keys(self) -> ClassroomProgressUpdate:
+        for field_name in (
+            "reviewed_section_keys",
+            "completed_section_keys",
+            "bookmarked_section_keys",
+            "important_section_keys",
+        ):
+            values = getattr(self, field_name)
+            if len(set(values)) != len(values):
+                raise ValueError(f"{field_name} must not contain duplicates")
+        if not set(self.completed_section_keys).issubset(self.reviewed_section_keys):
+            raise ValueError("A section must be reviewed before it can be marked complete")
+        if any(len(note) > 5000 for note in self.personal_notes.values()):
+            raise ValueError("Personal notes must be 5000 characters or fewer")
+        return self
+
+
+class ClassroomCompletionRequest(StrictLessonModel):
+    confirmed: Literal[True]
+
+
+class ClassroomQuizSubmission(StrictLessonModel):
+    answers: dict[str, Literal["A", "B", "C", "D"]] = Field(min_length=1, max_length=20)
+
+
 class ApprovedReferenceCreate(StrictLessonModel):
     title: str = Field(min_length=1, max_length=255)
     source_type: Literal["book", "government_doc", "website", "other"]
@@ -163,6 +197,9 @@ class LessonTraceability(StrictLessonModel):
 __all__ = [
     "ApprovedReferenceCreate",
     "BilingualLessonContent",
+    "ClassroomCompletionRequest",
+    "ClassroomProgressUpdate",
+    "ClassroomQuizSubmission",
     "LessonEditRequest",
     "LessonGenerationRequest",
     "LessonLanguageContent",

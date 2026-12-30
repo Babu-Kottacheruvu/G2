@@ -14,6 +14,14 @@ import { DashboardPage } from '@/features/dashboard';
 import { LessonStudioPage } from '@/features/lessons/pages/LessonStudioPage';
 import { ActiveSyllabusPage, AdminSyllabusPage } from '@/features/syllabus';
 import { AdminSchedulingPage, AdminTeachersPage, StudentCalendarPage } from '@/features/scheduling';
+import { ClassroomPage } from '@/features/classroom';
+import {
+  AdminAssessmentsPage,
+  AssessmentAttemptPage,
+  QuestionBankPage,
+  StudentAnalyticsPage,
+  StudentAssessmentsPage,
+} from '@/features/quizzes';
 import { AdminLayout, StudentLayout, TeacherLayout } from '@/layouts';
 import { ProtectedRoute } from './ProtectedRoute';
 import { paths } from './paths';
@@ -44,46 +52,11 @@ export function AppRoutes() {
               />
             }
           />
-          <Route
-            path={paths.student.classroom}
-            element={
-              <FeaturePlaceholder
-                title="Classroom"
-                description="Live and recorded classes."
-                phase="Phase 2"
-              />
-            }
-          />
-          <Route
-            path={paths.student.quizzes}
-            element={
-              <FeaturePlaceholder
-                title="Quizzes"
-                description="Practice quizzes with AI explanations."
-                phase="Phase 2"
-              />
-            }
-          />
-          <Route
-            path={paths.student.examinations}
-            element={
-              <FeaturePlaceholder
-                title="Examinations"
-                description="Timed mock examinations."
-                phase="Phase 2"
-              />
-            }
-          />
-          <Route
-            path={paths.student.analytics}
-            element={
-              <FeaturePlaceholder
-                title="Analytics"
-                description="Performance and progress insights."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.student.classroom} element={<ClassroomPage />} />
+          <Route path={paths.student.quizzes} element={<StudentAssessmentsPage />} />
+          <Route path={paths.student.examinations} element={<StudentAssessmentsPage />} />
+          <Route path={paths.student.assessmentAttempt} element={<AssessmentAttemptPage />} />
+          <Route path={paths.student.analytics} element={<StudentAnalyticsPage />} />
           <Route
             path={paths.student.revision}
             element={
@@ -161,6 +134,8 @@ export function AppRoutes() {
           <Route path={paths.admin.teachers} element={<AdminTeachersPage />} />
           <Route path={paths.admin.scheduling} element={<AdminSchedulingPage />} />
           <Route path={paths.admin.lessons} element={<LessonStudioPage />} />
+          <Route path={paths.admin.questionBank} element={<QuestionBankPage />} />
+          <Route path={paths.admin.assessments} element={<AdminAssessmentsPage />} />
           <Route
             path={paths.admin.analytics}
             element={

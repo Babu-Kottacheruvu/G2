@@ -36,13 +36,19 @@ erDiagram
     QUIZ_ATTEMPTS ||--o{ STUDENT_ANSWERS : "quiz_attempt_id"
     SYLLABUS_VERSIONS ||--o{ MOCK_EXAMS : "syllabus_version_id"
     MOCK_EXAMS ||--o{ MOCK_EXAM_SECTIONS : "mock_exam_id"
+    SYLLABUS_VERSIONS ||--o{ ASSESSMENT_DEFINITIONS : "syllabus_version_id"
+    SYLLABUS_VERSIONS ||--o{ ASSESSMENT_QUESTION_VERSIONS : "syllabus_version_id"
+    ASSESSMENT_DEFINITIONS ||--o{ ASSESSMENT_ATTEMPTS : "assessment_id"
+    PROFILES ||--o{ ASSESSMENT_ATTEMPTS : "profile_id"
+    ASSESSMENT_ATTEMPTS ||--o{ ASSESSMENT_ATTEMPT_ITEMS : "attempt_id"
+    ASSESSMENT_QUESTION_VERSIONS ||--o{ ASSESSMENT_ATTEMPT_ITEMS : "question_version_id"
     PROFILES ||--o{ REVISION_TASKS : "profile_id"
     PROFILES ||--o{ BOOKMARKS : "profile_id"
     PROFILES ||--o{ CONTENT_REVIEWS : "reviewer_id"
     PROFILES ||--o{ AUDIT_LOGS : "actor_id"
 ```
 
-## Table Inventory (27 required + 1 join table)
+## Table Inventory (31 required + 1 join table)
 
 | # | Table | Purpose | Soft delete |
 | --- | --- | --- | --- |
@@ -74,6 +80,10 @@ erDiagram
 | 25 | `current_affairs` | Bilingual dated current-affairs feed | Yes |
 | 26 | `content_reviews` | Approval decisions / review history | No |
 | 27 | `audit_logs` | Append-only actor/action trail | No |
+| 28 | `assessment_definitions` | Configurable draft/published assessment scopes and marking rules | No |
+| 29 | `assessment_question_versions` | Immutable bilingual question versions and review provenance | No |
+| 30 | `assessment_attempts` | Owned timed attempts with immutable settings and result snapshots | No |
+| 31 | `assessment_attempt_items` | Attempt question snapshots, student responses, and review flags | No |
 
 All tables use UUID primary keys (`gen_random_uuid()`) and `timestamptz` `created_at` /
 `updated_at` maintained by `public.set_updated_at()`.
@@ -94,6 +104,9 @@ All tables use UUID primary keys (`gen_random_uuid()`) and `timestamptz` `create
 - **Quiz chain**: `quizzes → questions → question_options / question_explanations`,
   `quizzes → quiz_attempts → student_answers`, with uniqueness on
   `(quiz_id, profile_id, attempt_number)` and `(quiz_attempt_id, question_id)`.
+- **Assessment chain**: immutable `assessment_question_versions` are selected into owned
+  `assessment_attempts → assessment_attempt_items` snapshots. Grading keys are held in the
+  service-only tables and are returned to students only after submission.
 
 ## Index Strategy
 
@@ -105,6 +118,8 @@ All tables use UUID primary keys (`gen_random_uuid()`) and `timestamptz` `create
 | Unread notifications | partial `WHERE NOT is_read` on `notifications(recipient_id)` | Inbox badge queries |
 | Schedule calendar | `(scheduled_date, start_time)`, `(teacher_id, scheduled_date)` + GiST exclusion | Daily timetable |
 | Attempt history | `(profile_id, started_at DESC)`, `(quiz_id, status)` | Attempt listings |
+| Assessment pool and attempts | `(syllabus_version_id, topic_node_id, verification_status)`,
+  `(profile_id, created_at DESC)`, `(attempt_id, position)` | Verified question selection and review |
 | Audit trail | `(occurred_at DESC)`, `(actor_id, occurred_at DESC)`, `(entity_type, entity_id)` | Compliance lookups |
 | Full-text/tag search | GIN on `teachers.specialties`, `current_affairs.tags`; `lower(email)` on `profiles` | Search & dedupe |
 | Uniqueness | UUID/unique constraints on codes, `(quiz_id, question_number)`, `(lesson_id, language_code, section_number)`, etc. | Integrity + upserts |
@@ -173,6 +188,11 @@ Migration order:
 11. `011_bilingual_lesson_generation.sql` — administrator-approved reference materials, durable
     generation jobs, versioned bilingual lesson drafts, token/cost tracking, review permission, and
     explicit approval/publication status constraints.
+12. `012_classroom_verified_progress.sql` — per-student reviewed/completed lesson sections,
+    explicit completion confirmation, lesson/section bookmarks, important sections, and personal notes.
+13. `013_quiz_mock_assessment_system.sql` — versioned question-bank items and source provenance,
+    human verification state, configurable assessment definitions, immutable attempt snapshots,
+    server-only answer keys, and idempotent submission records.
 
 Migration 009 adds the versioned official-notification workflow. Create the configured Supabase
 Storage bucket (default `official-notifications`) as **private** before uploading documents; the
@@ -230,6 +250,51 @@ Lesson endpoints:
 Generation currently runs through a process-local `ThreadPoolExecutor`. It persists job state and
 can requeue stale jobs when polled, but is not a shared/durable queue across application workers.
 PostgreSQL integration and RLS behavior require a configured `TEST_DATABASE_URL`.
+
+The classroom endpoints use the current published learning plan and active approved syllabus version.
+Scheduled topics unlock in order, on or after their scheduled date, and only when a current published
+lesson exists. Students explicitly mark each required section reviewed and completed, then confirm
+lesson completion; scroll position is never used as completion evidence. The older calendar completion
+toggle cannot mark topics complete. The quiz endpoint is unavailable until this completion workflow
+succeeds. The classroom progress API also stores bookmarks, important-section markers and personal
+notes per student.
+
+Classroom endpoints:
+
+- `GET /api/v1/lessons/classroom` lists scheduled topic classes and their locked/completed state.
+- `GET /api/v1/lessons/classroom/{schedule_entry_id}?language=en|te` returns the unlocked published
+  lesson and saved student progress.
+- `PUT /api/v1/lessons/classroom/{schedule_entry_id}/progress` saves explicit reviewed/completed
+  section declarations, bookmarks, important sections and notes.
+- `POST /api/v1/lessons/classroom/{schedule_entry_id}/complete` requires all required sections and
+  explicit `{ "confirmed": true }`; this unlocks its quiz.
+- `GET/POST /api/v1/lessons/classroom/{schedule_entry_id}/quiz` reads a quiz after completion and
+  submits answers for server-side scoring.
+
+Migration 013 adds the reviewed assessment workflow alongside the legacy quiz tables from migration
+005. Questions are immutable versions with stable IDs; only the current, human-verified version can
+enter a published assessment. AI-generated questions remain pending review. Each attempt stores the
+original question and marking-rule snapshots, keeps answers server-side until submission, and is
+graded by the Flask service. Mark values and negative-marking fractions are assessment settings and
+must be supplied from a verified examination pattern; migration 013 seeds no exam rules or questions.
+Cumulative assessments use configurable completed-topic bands and select only questions from topics
+the student has explicitly completed in the active syllabus version.
+
+Assessment endpoints:
+
+- `GET/POST /api/v1/admin/question-bank/questions` lists and creates drafts;
+  `PUT /api/v1/admin/question-bank/questions/{stable_id}` creates a new question version.
+- `POST /api/v1/admin/question-bank/questions/generate` creates an AI draft grounded in approved
+  lesson references; `POST /api/v1/admin/question-bank/questions/{stable_id}/review` records
+  administrator verification or rejection.
+- `GET/POST /api/v1/admin/assessments` lists or creates assessment definitions;
+  `POST /api/v1/admin/assessments/{id}/publish` requires enough verified questions.
+- `GET /api/v1/assessments` lists published assessments; `POST
+  /api/v1/assessments/{id}/attempts` starts or resumes an idempotent attempt.
+- `GET /api/v1/assessments/attempts` and `/attempts/{id}` return owned attempt state;
+  `PUT /api/v1/assessments/attempts/{id}/answers` saves responses and review flags;
+  `POST /api/v1/assessments/attempts/{id}/submit` grades on the server.
+- `GET /api/v1/assessments/analytics` returns topic/subject performance and attempt history.
 
 **Demonstration seed** (`backend/db/seeds/001_demo_seed.sql`) contains clearly identified
 `9a000000-*` demo UUIDs (admin/teacher/student profiles, one approved syllabus, two subjects,

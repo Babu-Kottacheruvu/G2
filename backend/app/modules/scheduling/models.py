@@ -194,6 +194,13 @@ class StudentScheduleProgress(db.Model):  # type: ignore[name-defined, misc]
     )
     status = db.Column(String(16), nullable=False, default="pending")
     completed_at = db.Column(DateTime(timezone=True), nullable=True)
+    reviewed_section_keys = db.Column(JSONColumn, nullable=False, default=list)
+    completed_section_keys = db.Column(JSONColumn, nullable=False, default=list)
+    completion_confirmed = db.Column(Boolean, nullable=False, default=False)
+    bookmarked = db.Column(Boolean, nullable=False, default=False)
+    bookmarked_section_keys = db.Column(JSONColumn, nullable=False, default=list)
+    important_section_keys = db.Column(JSONColumn, nullable=False, default=list)
+    personal_notes = db.Column(JSONColumn, nullable=False, default=dict)
     created_at = db.Column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )

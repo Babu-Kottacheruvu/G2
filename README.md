@@ -106,6 +106,25 @@ Configure `GROQ_API_KEY`, `GROQ_SYLLABUS_MODEL`, `SUPABASE_URL`, and
 `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env`; create the configured Supabase Storage bucket as
 **private**. Scanned-page OCR requires the Tesseract executable on the backend host.
 
+## Student classroom
+
+Students can open the Classroom from their schedule to study the published bilingual lesson,
+navigate the official syllabus, save section notes/bookmarks, and self-report reviewed/completed
+sections. Scrolling only indicates reading position and never counts as lesson completion. The
+server unlocks topic quizzes only after all required sections are explicitly checked and the student
+confirms completion. Apply canonical migration `012_classroom_verified_progress.sql` after
+migrations 001–011 before testing the classroom against Supabase PostgreSQL.
+
+## Quizzes and mock examinations
+
+The assessment module provides topic/unit/subject/cumulative practice and configurable screening or
+mains assessments. Administrators must verify every question and configure marking rules from a
+reviewed exam pattern before publishing; AI-generated questions are always drafts. Attempt questions,
+answers and grading rules are snapshotted, answer keys stay server-side until submission, and the
+backend grades attempts and serves review/analytics. No APPSC marking scheme or question bank is
+seeded by default. Apply canonical migration `013_quiz_mock_assessment_system.sql` after migrations
+001–012 before using this feature with Supabase PostgreSQL.
+
 ## API response contract
 
 Success:

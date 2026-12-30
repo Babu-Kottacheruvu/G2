@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from app.common.errors import ConflictError
+from app.common.errors import ConflictError, ForbiddenError, NotFoundError
 from app.extensions.database import db
 from app.modules.lessons.inference import GroqLessonGenerator, InferenceResult
 from app.modules.lessons.models import GeneratedLesson, LessonGenerationJob
@@ -15,6 +16,7 @@ from app.modules.lessons.quality import validate_lesson_quality
 from app.modules.lessons.schemas import (
     ApprovedReferenceCreate,
     BilingualLessonContent,
+    ClassroomProgressUpdate,
     LessonGenerationRequest,
     LessonReviewRequest,
     SourceCitation,
@@ -27,6 +29,7 @@ from app.modules.official_syllabus.models import (
     PublishedSyllabusNode,
     new_uuid,
 )
+from app.modules.scheduling.models import ScheduledClass, SyllabusSchedulePlan
 from app.modules.teachers.models import AITeacherPersona
 
 
@@ -316,10 +319,162 @@ def test_lesson_generation_requires_approval_before_student_publication(app) -> 
         assert approved["is_current"] is False
         published = service.publish_lesson(str(lesson.id), "admin-user")
         assert published["status"] == "published"
-        active = service.active_lesson(version_id, topic_id)
-        assert active["id"] == str(lesson.id)
-        assert "correct_option_id" not in active["content"]["english"]["quiz_questions"][0]
-        assert "explanation" not in active["content"]["english"]["quiz_questions"][0]
+        assert lesson.content["english"]["quiz_questions"][0]["correct_option_id"] == "A"
+        with pytest.raises(NotFoundError):
+            service.active_lesson("student-1", version_id, topic_id)
+
+
+def _publish_lesson_for_classroom(
+    app,
+    *,
+    scheduled_date: date | None = None,
+) -> tuple[LessonGenerationService, str, str]:
+    version_id, topic_id, persona_id = _seed_official_topic()
+    service = LessonGenerationService(app.config["SETTINGS"], FakeLessonGenerator())
+    payload = LessonGenerationRequest(
+        syllabus_version_id=version_id,
+        topic_id=topic_id,
+        teacher_persona_id=persona_id,
+    )
+    job, _ = service.create_generation(payload, "admin-user")
+    service.run_job(app, job["id"])
+    result = db.session.get(LessonGenerationJob, job["id"])
+    assert result is not None and result.generated_lesson_id
+    lesson = db.session.get(GeneratedLesson, result.generated_lesson_id)
+    assert lesson is not None
+    service.approve_lesson(str(lesson.id), LessonReviewRequest(), "admin-user")
+    service.publish_lesson(str(lesson.id), "admin-user")
+
+    plan = SyllabusSchedulePlan(
+        id=new_uuid(),
+        syllabus_version_id=version_id,
+        exam_date=date.today() + timedelta(days=30),
+        learning_start_date=date.today(),
+        learning_path="group2",
+        cohort="default",
+        status="published",
+        is_current=True,
+        created_by="admin-user",
+    )
+    entry = ScheduledClass(
+        id=new_uuid(),
+        cohort="default",
+        learning_path="group2",
+        scheduled_date=scheduled_date or date.today(),
+        status="scheduled",
+        schedule_plan_id=plan.id,
+        syllabus_topic_id=topic_id,
+        subject_id=lesson.subject_id,
+        activity_type="topic",
+        title="Mauryan administration",
+        duration_minutes=45,
+        teacher_persona_id=persona_id,
+    )
+    db.session.add_all([plan, entry])
+    db.session.commit()
+    return service, str(entry.id), version_id
+
+
+def test_classroom_requires_all_sections_and_explicit_confirmation_before_quiz(app) -> None:
+    with app.app_context():
+        service, entry_id, _version_id = _publish_lesson_for_classroom(app)
+        classroom = service.get_classroom("student-1", entry_id, "en")
+        required = classroom["required_section_keys"]
+        assert required == ["detailed_explanation"]
+        with pytest.raises(ForbiddenError):
+            service.classroom_quiz("student-1", entry_id)
+        with pytest.raises(ConflictError):
+            service.complete_classroom("student-1", entry_id, confirmed=True)
+
+        payload = ClassroomProgressUpdate(
+            reviewed_section_keys=required,
+            completed_section_keys=required,
+            bookmarked=True,
+            bookmarked_section_keys=required,
+            important_section_keys=[],
+            personal_notes={"detailed_explanation": "Review the source page again"},
+        )
+        service.save_classroom_progress("student-1", entry_id, payload)
+        completed = service.complete_classroom("student-1", entry_id, confirmed=True)
+        assert completed["quiz_unlocked"] is True
+
+        quiz = service.classroom_quiz("student-1", entry_id)
+        assert len(quiz["questions"]) == 3
+        assert "correct_option_id" not in quiz["questions"][0]
+        result = service.classroom_quiz(
+            "student-1",
+            entry_id,
+            {str(index): "A" for index in range(3)},
+        )
+        assert result["score"] == 3
+        assert result["total"] == 3
+
+
+def test_future_classroom_topic_is_locked_server_side(app) -> None:
+    with app.app_context():
+        service, entry_id, _version_id = _publish_lesson_for_classroom(
+            app,
+            scheduled_date=date.today() + timedelta(days=1),
+        )
+        listing = service.list_classroom_entries("student-1")
+        assert listing["entries"][0]["is_locked"] is True
+        with pytest.raises(ForbiddenError, match="locked"):
+            service.get_classroom("student-1", entry_id, "en")
+        with pytest.raises(ForbiddenError, match="locked"):
+            service.active_lesson(
+                "student-1",
+                listing["syllabus_version_id"],
+                listing["entries"][0]["topic_id"],
+            )
+
+
+def test_classroom_api_gates_quiz_until_student_confirms_completion(
+    app, client, auth_headers
+) -> None:
+    with app.app_context():
+        _service, entry_id, _version_id = _publish_lesson_for_classroom(app)
+        classroom_response = client.get(
+            f"/api/v1/lessons/classroom/{entry_id}?language=te",
+            headers=auth_headers,
+        )
+        assert classroom_response.status_code == 200
+        classroom = classroom_response.get_json()["data"]
+        assert classroom["lesson"]["content"]["language"] == "te"
+        required = classroom["required_section_keys"]
+
+        assert (
+            client.get(
+                f"/api/v1/lessons/classroom/{entry_id}/quiz",
+                headers=auth_headers,
+            ).status_code
+            == 403
+        )
+        progress_response = client.put(
+            f"/api/v1/lessons/classroom/{entry_id}/progress",
+            json={
+                "reviewed_section_keys": required,
+                "completed_section_keys": required,
+                "bookmarked": False,
+                "bookmarked_section_keys": [],
+                "important_section_keys": [],
+                "personal_notes": {},
+            },
+            headers=auth_headers,
+        )
+        assert progress_response.status_code == 200
+        complete_response = client.post(
+            f"/api/v1/lessons/classroom/{entry_id}/complete",
+            json={"confirmed": True},
+            headers=auth_headers,
+        )
+        assert complete_response.status_code == 200
+        assert complete_response.get_json()["data"]["quiz_unlocked"] is True
+        unlocked_quiz = client.get(
+            f"/api/v1/lessons/classroom/{entry_id}/quiz",
+            headers=auth_headers,
+        )
+        assert unlocked_quiz.status_code == 200
+        assert "correct_option_id" not in unlocked_quiz.get_json()["data"]["questions"][0]
 
 
 def test_generation_reuses_only_an_approved_current_lesson(app) -> None:

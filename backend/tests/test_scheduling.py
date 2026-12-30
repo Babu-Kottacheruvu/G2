@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from app.common.errors import ConflictError
+from app.common.errors import ConflictError, ValidationError
 from app.extensions.database import db
 from app.modules.official_syllabus.models import (
     OfficialNotification,
@@ -211,7 +211,8 @@ def test_student_coverage_counts_completed_topics_outside_requested_date_range(a
     )
     published = SchedulingService().publish(plan["id"], "admin")
     topic_entries = [item for item in published["entries"] if item["activity_type"] == "topic"]
-    SchedulingService().set_completion("student", topic_entries[0]["id"], True)
+    with pytest.raises(ValidationError, match="through its classroom"):
+        SchedulingService().set_completion("student", topic_entries[0]["id"], True)
 
     calendar = SchedulingService().student_calendar(
         "student",
@@ -219,9 +220,9 @@ def test_student_coverage_counts_completed_topics_outside_requested_date_range(a
         end_date=date.fromisoformat(topic_entries[1]["scheduled_date"]),
     )
     assert len(calendar["entries"]) == 1
-    assert calendar["completed_topics"] == 1
-    assert calendar["pending_topics"] == 1
-    assert calendar["syllabus_coverage_percent"] == 50
+    assert calendar["completed_topics"] == 0
+    assert calendar["pending_topics"] == 2
+    assert calendar["syllabus_coverage_percent"] == 0
 
     replacement_start = date.today() + timedelta(days=30)
     replacement = SchedulingService().preview(

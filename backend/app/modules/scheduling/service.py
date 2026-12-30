@@ -581,6 +581,7 @@ class SchedulingService:
             for item in current_topics
             if progress_by_entry.get(item.id) is not None
             and progress_by_entry[item.id].status == "completed"
+            and progress_by_entry[item.id].completion_confirmed
         )
         total = len(current_topics)
         return {
@@ -610,6 +611,10 @@ class SchedulingService:
         plan = self._get_plan(str(entry.schedule_plan_id))
         if not plan.is_current or entry.activity_type != "topic":
             raise ValidationError("Only a topic in the active schedule can be marked complete")
+        if completed:
+            raise ValidationError(
+                "Complete the topic through its classroom so required sections can be verified"
+            )
         progress = db.session.scalar(
             select(StudentScheduleProgress).where(
                 StudentScheduleProgress.profile_id == profile_id,
@@ -625,8 +630,11 @@ class SchedulingService:
             )
             db.session.add(progress)
         else:
-            progress.status = "completed" if completed else "pending"
-            progress.completed_at = datetime.now(UTC) if completed else None
+            progress.status = "pending"
+            progress.completed_at = None
+            progress.completion_confirmed = False
+            progress.reviewed_section_keys = []
+            progress.completed_section_keys = []
         db.session.commit()
         return _serialize_class(entry, progress)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from concurrent.futures import Executor
 from datetime import UTC, date, datetime
 from threading import Lock
@@ -27,6 +28,7 @@ from app.modules.lessons.quality import validate_lesson_quality
 from app.modules.lessons.schemas import (
     ApprovedReferenceCreate,
     BilingualLessonContent,
+    ClassroomProgressUpdate,
     LessonEditRequest,
     LessonGenerationRequest,
     LessonReviewRequest,
@@ -36,6 +38,11 @@ from app.modules.official_syllabus.models import (
     OfficialSyllabusVersion,
     PublishedSyllabusNode,
     new_uuid,
+)
+from app.modules.scheduling.models import (
+    ScheduledClass,
+    StudentScheduleProgress,
+    SyllabusSchedulePlan,
 )
 from app.modules.teachers.models import AITeacherPersona
 
@@ -499,7 +506,23 @@ class LessonGenerationService:
         db.session.commit()
         return _serialize_lesson(lesson)
 
-    def active_lesson(self, syllabus_version_id: str, topic_id: str) -> dict[str, Any]:
+    def active_lesson(
+        self, profile_id: str, syllabus_version_id: str, topic_id: str
+    ) -> dict[str, Any]:
+        plan = self._current_student_plan()
+        if plan is None or str(plan.syllabus_version_id) != syllabus_version_id:
+            raise NotFoundError("No current classroom schedule exists for this syllabus version")
+        entry = db.session.scalar(
+            select(ScheduledClass).where(
+                ScheduledClass.schedule_plan_id == plan.id,
+                ScheduledClass.syllabus_topic_id == topic_id,
+                ScheduledClass.activity_type == "topic",
+                ScheduledClass.status.in_(("scheduled", "completed")),
+            )
+        )
+        if entry is None:
+            raise NotFoundError("No scheduled classroom exists for this syllabus topic")
+        self._classroom_context(profile_id, str(entry.id))
         lesson = db.session.scalar(
             select(GeneratedLesson).where(
                 GeneratedLesson.syllabus_version_id == syllabus_version_id,
@@ -512,15 +535,384 @@ class LessonGenerationService:
             raise NotFoundError("No published lesson exists for this syllabus topic")
         serialized = _serialize_lesson(lesson)
         for language in ("english", "telugu"):
-            language_content = serialized["content"][language]
-            language_content["quiz_questions"] = [
-                {
-                    "question": question["question"],
-                    "options": question["options"],
-                }
-                for question in language_content["quiz_questions"]
-            ]
+            serialized["content"][language]["quiz_questions"] = []
         return serialized
+
+    def list_classroom_entries(self, profile_id: str) -> dict[str, Any]:
+        plan = self._current_student_plan()
+        if plan is None:
+            return {"schedule_id": None, "syllabus_version_id": None, "entries": []}
+        entries = list(
+            db.session.scalars(
+                select(ScheduledClass)
+                .where(
+                    ScheduledClass.schedule_plan_id == plan.id,
+                    ScheduledClass.activity_type == "topic",
+                    ScheduledClass.status.in_(("scheduled", "completed")),
+                )
+                .order_by(
+                    ScheduledClass.scheduled_date,
+                    ScheduledClass.start_time,
+                    ScheduledClass.id,
+                )
+            )
+        )
+        entry_ids = [item.id for item in entries]
+        progress_by_entry = {
+            item.schedule_entry_id: item
+            for item in db.session.scalars(
+                select(StudentScheduleProgress).where(
+                    StudentScheduleProgress.profile_id == profile_id,
+                    StudentScheduleProgress.schedule_entry_id.in_(entry_ids or [""]),
+                )
+            )
+        }
+        nodes = list(
+            db.session.scalars(
+                select(PublishedSyllabusNode).where(
+                    PublishedSyllabusNode.version_id == plan.syllabus_version_id
+                )
+            )
+        )
+        node_by_id = {str(node.id): node for node in nodes}
+        lessons = list(
+            db.session.scalars(
+                select(GeneratedLesson).where(
+                    GeneratedLesson.syllabus_version_id == plan.syllabus_version_id,
+                    GeneratedLesson.status == "published",
+                    GeneratedLesson.is_current.is_(True),
+                )
+            )
+        )
+        lesson_by_topic = {str(lesson.topic_id): lesson for lesson in lessons}
+        result: list[dict[str, Any]] = []
+        earlier_topics_completed = True
+        today = date.today()
+        for entry in entries:
+            topic_id = str(entry.syllabus_topic_id or "")
+            topic = node_by_id.get(topic_id)
+            subject = _ancestor(topic, "subject", node_by_id) if topic else None
+            progress = progress_by_entry.get(entry.id)
+            completed = bool(
+                progress
+                and progress.status == "completed"
+                and progress.completion_confirmed
+            )
+            lesson = lesson_by_topic.get(topic_id)
+            date_reached = entry.scheduled_date <= today
+            unlocked = date_reached and earlier_topics_completed and lesson is not None
+            result.append(
+                {
+                    "id": str(entry.id),
+                    "topic_id": topic_id,
+                    "title": entry.title or (topic.title if topic else "Scheduled topic"),
+                    "subject_id": str(entry.subject_id) if entry.subject_id else None,
+                    "subject_title": subject.title if subject else None,
+                    "scheduled_date": entry.scheduled_date.isoformat(),
+                    "duration_minutes": entry.duration_minutes,
+                    "is_locked": not unlocked and not completed,
+                    "has_published_lesson": lesson is not None,
+                    "is_completed": completed,
+                    "lesson_id": str(lesson.id) if lesson else None,
+                }
+            )
+            earlier_topics_completed = earlier_topics_completed and completed
+        return {
+            "schedule_id": str(plan.id),
+            "syllabus_version_id": str(plan.syllabus_version_id),
+            "entries": result,
+        }
+
+    def get_classroom(
+        self, profile_id: str, schedule_entry_id: str, language: str
+    ) -> dict[str, Any]:
+        entry, plan, progress, lesson, topic, subject = self._classroom_context(
+            profile_id, schedule_entry_id
+        )
+        content_key = "english" if language == "en" else "telugu"
+        content = lesson.content[content_key]
+        teacher = (
+            db.session.get(AITeacherPersona, lesson.teacher_persona_id)
+            if lesson.teacher_persona_id
+            else None
+        )
+        return {
+            "schedule_entry_id": str(entry.id),
+            "syllabus_version_id": str(plan.syllabus_version_id),
+            "scheduled_date": entry.scheduled_date.isoformat(),
+            "duration_minutes": entry.duration_minutes,
+            "topic": {
+                "id": str(topic.id),
+                "title": topic.title,
+                "official_wording": topic.official_wording,
+                "source_pages": list(topic.source_pages or []),
+            },
+            "subject": {"id": str(subject.id), "title": subject.title},
+            "teacher": (
+                {
+                    "name": teacher.name,
+                    "specialization": teacher.teaching_specialization,
+                    "methodology": teacher.teaching_methodology,
+                }
+                if teacher
+                else None
+            ),
+            "lesson": {
+                "id": str(lesson.id),
+                "version_number": lesson.version_number,
+                "content": content,
+                "source_catalog": lesson.source_catalog or [],
+            },
+            "progress": self._serialize_classroom_progress(progress),
+            "is_completed": bool(progress and progress.completion_confirmed),
+            "required_section_keys": [
+                section["section_key"]
+                for section in lesson.content["english"]["sections"]
+            ],
+        }
+
+    def save_classroom_progress(
+        self,
+        profile_id: str,
+        schedule_entry_id: str,
+        payload: ClassroomProgressUpdate,
+    ) -> dict[str, Any]:
+        entry, _plan, progress, lesson, _topic, _subject = self._classroom_context(
+            profile_id, schedule_entry_id
+        )
+        required = {
+            section["section_key"] for section in lesson.content["english"]["sections"]
+        }
+        selected = {
+            "reviewed_section_keys": set(payload.reviewed_section_keys),
+            "completed_section_keys": set(payload.completed_section_keys),
+            "bookmarked_section_keys": set(payload.bookmarked_section_keys),
+            "important_section_keys": set(payload.important_section_keys),
+            "personal_notes": set(payload.personal_notes),
+        }
+        invalid = {
+            key: sorted(values - required)
+            for key, values in selected.items()
+            if values - required
+        }
+        if invalid:
+            raise ValidationError(
+                "Classroom progress includes sections outside the published lesson",
+                details={"unknown_section_keys": invalid},
+            )
+        if progress is None:
+            progress = StudentScheduleProgress(
+                profile_id=profile_id,
+                schedule_entry_id=entry.id,
+            )
+            db.session.add(progress)
+        if progress.completion_confirmed and (
+            set(payload.reviewed_section_keys) != set(progress.reviewed_section_keys or [])
+            or set(payload.completed_section_keys) != set(progress.completed_section_keys or [])
+        ):
+            raise ConflictError("Completed lesson section progress cannot be changed")
+        progress.reviewed_section_keys = payload.reviewed_section_keys
+        progress.completed_section_keys = payload.completed_section_keys
+        progress.bookmarked = payload.bookmarked
+        progress.bookmarked_section_keys = payload.bookmarked_section_keys
+        progress.important_section_keys = payload.important_section_keys
+        progress.personal_notes = payload.personal_notes
+        db.session.commit()
+        return self._serialize_classroom_progress(progress)
+
+    def complete_classroom(
+        self, profile_id: str, schedule_entry_id: str, *, confirmed: bool
+    ) -> dict[str, Any]:
+        if not confirmed:
+            raise ValidationError("Explicit lesson completion confirmation is required")
+        entry, _plan, progress, lesson, _topic, _subject = self._classroom_context(
+            profile_id, schedule_entry_id
+        )
+        if progress is None:
+            raise ConflictError(
+                "Review and complete every required lesson section before completing the class"
+            )
+        required = {
+            section["section_key"] for section in lesson.content["english"]["sections"]
+        }
+        reviewed = set(progress.reviewed_section_keys or [])
+        completed = set(progress.completed_section_keys or [])
+        if required - reviewed or required - completed:
+            raise ConflictError(
+                "Complete the required section checklist before finishing this lesson",
+                details={
+                    "missing_reviewed_sections": sorted(required - reviewed),
+                    "missing_completed_sections": sorted(required - completed),
+                },
+            )
+        progress.status = "completed"
+        progress.completion_confirmed = True
+        progress.completed_at = datetime.now(UTC)
+        db.session.commit()
+        return {
+            "schedule_entry_id": str(entry.id),
+            "status": progress.status,
+            "completed_at": progress.completed_at.isoformat(),
+            "quiz_unlocked": True,
+        }
+
+    def classroom_quiz(
+        self,
+        profile_id: str,
+        schedule_entry_id: str,
+        answers: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        _entry, _plan, progress, lesson, _topic, _subject = self._classroom_context(
+            profile_id, schedule_entry_id
+        )
+        if progress is None or not progress.completion_confirmed:
+            raise ForbiddenError("Complete the lesson before opening its topic quiz")
+        questions = lesson.content["english"]["quiz_questions"]
+        if answers is None:
+            return {
+                "questions": [
+                    {
+                        "id": str(index),
+                        "question": question["question"],
+                        "options": question["options"],
+                    }
+                    for index, question in enumerate(questions)
+                ]
+            }
+        required_ids = {str(index) for index in range(len(questions))}
+        if set(answers) != required_ids:
+            raise ValidationError(
+                "Submit one answer for every quiz question",
+                details={"required_question_ids": sorted(required_ids)},
+            )
+        results = []
+        score = 0
+        for index, question in enumerate(questions):
+            is_correct = answers[str(index)] == question["correct_option_id"]
+            score += int(is_correct)
+            results.append(
+                {
+                    "id": str(index),
+                    "is_correct": is_correct,
+                    "correct_option_id": question["correct_option_id"],
+                    "explanation": question["explanation"],
+                }
+            )
+        return {"score": score, "total": len(questions), "results": results}
+
+    def _current_student_plan(self) -> SyllabusSchedulePlan | None:
+        return db.session.scalar(
+            select(SyllabusSchedulePlan)
+            .join(
+                OfficialSyllabusVersion,
+                OfficialSyllabusVersion.id == SyllabusSchedulePlan.syllabus_version_id,
+            )
+            .where(
+                SyllabusSchedulePlan.is_current.is_(True),
+                SyllabusSchedulePlan.status == "published",
+                SyllabusSchedulePlan.learning_path == "group2",
+                SyllabusSchedulePlan.cohort == "default",
+                OfficialSyllabusVersion.is_current.is_(True),
+                OfficialSyllabusVersion.status == "approved",
+            )
+        )
+
+    def _classroom_context(
+        self, profile_id: str, schedule_entry_id: str
+    ) -> tuple[
+        ScheduledClass,
+        SyllabusSchedulePlan,
+        StudentScheduleProgress | None,
+        GeneratedLesson,
+        PublishedSyllabusNode,
+        PublishedSyllabusNode,
+    ]:
+        entry = db.session.get(ScheduledClass, schedule_entry_id)
+        if (
+            entry is None
+            or entry.activity_type != "topic"
+            or entry.status not in {"scheduled", "completed"}
+        ):
+            raise NotFoundError("Active scheduled topic not found")
+        plan = db.session.get(SyllabusSchedulePlan, entry.schedule_plan_id)
+        if plan is None or not plan.is_current or plan.status != "published":
+            raise NotFoundError("The scheduled topic is not part of the current published plan")
+        active_plan = self._current_student_plan()
+        if active_plan is None or str(active_plan.id) != str(plan.id):
+            raise NotFoundError("The scheduled topic does not use the active approved syllabus")
+        if entry.scheduled_date > date.today():
+            raise ForbiddenError("This scheduled topic is locked until its class date")
+        progress = db.session.scalar(
+            select(StudentScheduleProgress).where(
+                StudentScheduleProgress.profile_id == profile_id,
+                StudentScheduleProgress.schedule_entry_id == entry.id,
+            )
+        )
+        prior_entries = list(
+            db.session.scalars(
+                select(ScheduledClass).where(
+                    ScheduledClass.schedule_plan_id == plan.id,
+                    ScheduledClass.activity_type == "topic",
+                    ScheduledClass.status.in_(("scheduled", "completed")),
+                    ScheduledClass.scheduled_date < entry.scheduled_date,
+                )
+            )
+        )
+        prior_ids = [item.id for item in prior_entries]
+        completed_prior_ids = set(
+            db.session.scalars(
+                select(StudentScheduleProgress.schedule_entry_id).where(
+                    StudentScheduleProgress.profile_id == profile_id,
+                    StudentScheduleProgress.schedule_entry_id.in_(prior_ids or [""]),
+                    StudentScheduleProgress.status == "completed",
+                    StudentScheduleProgress.completion_confirmed.is_(True),
+                )
+            )
+        )
+        if set(prior_ids) - completed_prior_ids:
+            raise ForbiddenError("Complete earlier scheduled topics before opening this topic")
+        lesson = db.session.scalar(
+            select(GeneratedLesson).where(
+                GeneratedLesson.syllabus_version_id == plan.syllabus_version_id,
+                GeneratedLesson.topic_id == entry.syllabus_topic_id,
+                GeneratedLesson.status == "published",
+                GeneratedLesson.is_current.is_(True),
+            )
+        )
+        if lesson is None:
+            raise NotFoundError("A published lesson is not available for this scheduled topic")
+        topic = db.session.get(PublishedSyllabusNode, entry.syllabus_topic_id)
+        node_by_id = {
+            str(node.id): node
+            for node in db.session.scalars(
+                select(PublishedSyllabusNode).where(
+                    PublishedSyllabusNode.version_id == plan.syllabus_version_id
+                )
+            )
+        }
+        subject = _ancestor(topic, "subject", node_by_id) if topic else None
+        if topic is None or subject is None:
+            raise ValidationError("The scheduled topic is missing its official syllabus hierarchy")
+        return entry, plan, progress, lesson, topic, subject
+
+    @staticmethod
+    def _serialize_classroom_progress(
+        progress: StudentScheduleProgress | None,
+    ) -> dict[str, Any]:
+        return {
+            "reviewed_section_keys": list(progress.reviewed_section_keys or []) if progress else [],
+            "completed_section_keys": (
+                list(progress.completed_section_keys or []) if progress else []
+            ),
+            "bookmarked": progress.bookmarked if progress else False,
+            "bookmarked_section_keys": (
+                list(progress.bookmarked_section_keys or []) if progress else []
+            ),
+            "important_section_keys": (
+                list(progress.important_section_keys or []) if progress else []
+            ),
+            "personal_notes": dict(progress.personal_notes or {}) if progress else {},
+        }
 
     def _get_lesson(self, lesson_id: str) -> GeneratedLesson:
         lesson = db.session.get(GeneratedLesson, lesson_id)

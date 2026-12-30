@@ -1,1 +1,1 @@
-﻿// Class schedules, live sessions, and lesson playback UI.
+export { ClassroomPage } from './pages/ClassroomPage';

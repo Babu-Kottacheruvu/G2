@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
   CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
-  Circle,
   Clock3,
   GraduationCap,
 } from 'lucide-react';
@@ -48,7 +48,6 @@ function formatRange(start: string, end: string): string {
 
 export function StudentCalendarPage() {
   useDocumentTitle('Study calendar');
-  const queryClient = useQueryClient();
   const [view, setView] = useState<CalendarView>('week');
   const [anchorDate, setAnchorDate] = useState(() => new Date());
   const [today] = useState(() => new Date());
@@ -82,14 +81,6 @@ export function StudentCalendarPage() {
     queryKey: ['scheduling', 'calendar', range.start, range.end],
     queryFn: () => schedulingService.getCalendar(range.start, range.end),
   });
-  const completionMutation = useMutation({
-    mutationFn: ({ entryId, completed }: { entryId: string; completed: boolean }) =>
-      schedulingService.updateCompletion(entryId, completed),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['scheduling', 'calendar'] });
-    },
-  });
-
   function moveRange(direction: -1 | 1) {
     setAnchorDate((date) => addDays(date, direction * 7));
   }
@@ -305,23 +296,12 @@ export function StudentCalendarPage() {
                       entries={entries}
                       subjectTitles={subjectTitles}
                       isToday={dateKey === localDateString(today)}
-                      onToggle={(entry, completed) => {
-                        if (entry.id) completionMutation.mutate({ entryId: entry.id, completed });
-                      }}
-                      {...(completionMutation.isPending && completionMutation.variables
-                        ? { pendingEntryId: completionMutation.variables.entryId }
-                        : {})}
                     />
                   );
                 })}
               </div>
             )}
           </section>
-          {completionMutation.isError && (
-            <p role="alert" className="text-sm text-red-700">
-              Progress could not be saved: {completionMutation.error.message}
-            </p>
-          )}
         </>
       )}
     </div>
@@ -333,18 +313,9 @@ interface DayColumnProps {
   entries: ScheduleEntry[];
   subjectTitles: Map<string, string>;
   isToday: boolean;
-  pendingEntryId?: string;
-  onToggle: (entry: ScheduleEntry, completed: boolean) => void;
 }
 
-function DayColumn({
-  date,
-  entries,
-  subjectTitles,
-  isToday,
-  pendingEntryId,
-  onToggle,
-}: DayColumnProps) {
+function DayColumn({ date, entries, subjectTitles, isToday }: DayColumnProps) {
   return (
     <section className="min-w-0 border-b border-slate-200 last:border-b-0 md:border-r md:last:border-r-0">
       <div className="flex items-center justify-between gap-2 bg-slate-50/70 px-4 py-2.5">
@@ -364,33 +335,31 @@ function DayColumn({
           {entries.map((entry) => {
             const isTopic = entry.activity_type === 'topic';
             const completed = entry.status === 'completed';
-            const isPending = pendingEntryId === entry.id;
             return (
               <li
                 key={entry.id ?? `${date}-${entry.title}`}
                 className={`flex gap-3 px-4 py-3 ${completed ? 'bg-emerald-50/40' : 'bg-white'}`}
               >
                 {isTopic ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggle(entry, !completed);
-                    }}
-                    disabled={!entry.id || isPending}
-                    aria-label={`${completed ? 'Mark as not complete' : 'Mark complete'}: ${entry.title}`}
-                    aria-pressed={completed}
-                    className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:cursor-wait ${
-                      completed
-                        ? 'border-emerald-700 bg-emerald-700 text-white'
-                        : 'border-slate-300 text-transparent hover:border-brand-600'
-                    }`}
-                  >
-                    {completed ? (
-                      <Check className="h-3 w-3" aria-hidden="true" />
-                    ) : (
-                      <Circle className="h-2 w-2" aria-hidden="true" />
-                    )}
-                  </button>
+                  entry.id ? (
+                    <Link
+                      to={`/student/classroom?entryId=${encodeURIComponent(entry.id)}`}
+                      aria-label={`Open classroom: ${entry.title}`}
+                      className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border transition ${
+                        completed
+                          ? 'border-emerald-700 bg-emerald-50 text-emerald-800'
+                          : 'border-brand-400 text-brand-700 hover:bg-brand-50'
+                      }`}
+                    >
+                      {completed ? (
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <span className="h-1.5 w-1.5 rounded-full bg-brand-600" />
+                      )}
+                    </Link>
+                  ) : (
+                    <span className="mt-0.5 h-5 w-5" />
+                  )
                 ) : (
                   <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center text-amber-700">
                     <Clock3 className="h-4 w-4" aria-hidden="true" />
@@ -409,7 +378,7 @@ function DayColumn({
                         'Official syllabus subject')
                       : entry.activity_type.replace('_', ' ')}
                     {' · '}
-                    {entry.duration_minutes} min
+                    {entry.duration_minutes ?? '—'} min
                   </p>
                   {entry.teacher_persona_id && (
                     <p className="mt-1 text-xs font-medium text-brand-700">
