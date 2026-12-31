@@ -79,6 +79,9 @@ export function StudentCurrentAffairsPage() {
   }
 
   const article = articleQuery.data;
+  const allQuestionsAnswered = article
+    ? article.questions.length > 0 && article.questions.every((question) => answers[question.id])
+    : false;
 
   return (
     <div className="space-y-6">
@@ -348,14 +351,19 @@ export function StudentCurrentAffairsPage() {
                       Score: {quizResult.score} of {quizResult.total}
                     </p>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={quizMutation.isPending || !Object.keys(answers).length}
-                      onClick={() => { quizMutation.mutate(); }}
-                      className="min-h-10 rounded-md bg-violet-700 px-4 text-sm font-semibold text-white disabled:opacity-50"
-                    >
-                      {quizMutation.isPending ? 'Checking…' : 'Submit answers'}
-                    </button>
+                    <>
+                      {!allQuestionsAnswered ? (
+                        <p className="text-sm text-slate-600">Answer every question to submit.</p>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={quizMutation.isPending || !allQuestionsAnswered}
+                        onClick={() => { quizMutation.mutate(); }}
+                        className="min-h-10 rounded-md bg-violet-700 px-4 text-sm font-semibold text-white disabled:opacity-50"
+                      >
+                        {quizMutation.isPending ? 'Checking…' : 'Submit answers'}
+                      </button>
+                    </>
                   )}
                   {quizMutation.isError ? (
                     <p role="alert" className="text-sm text-red-700">{quizMutation.error.message}</p>

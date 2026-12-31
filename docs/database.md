@@ -77,7 +77,7 @@ erDiagram
 | 22 | `mock_exam_sections` | Exam sections | No |
 | 23 | `revision_tasks` | Spaced-repetition queue | No |
 | 24 | `bookmarks` | Polymorphic per-user bookmarks | No |
-| 25 | `current_affairs` | Bilingual dated current-affairs feed | Yes |
+| 25 | `current_affairs` | Bilingual dated current-affairs feed and editorial workflow | Yes |
 | 26 | `content_reviews` | Approval decisions / review history | No |
 | 27 | `audit_logs` | Append-only actor/action trail | No |
 | 28 | `assessment_definitions` | Configurable draft/published assessment scopes and marking rules | No |
@@ -150,6 +150,9 @@ from Supabase's `auth.uid()` and the server-controlled `profiles.role_id → rol
   `authenticated` — Flask grades via `service_role`.
 - `teachers.hourly_rate` and `teachers.availability` are not selectable by client roles.
 - `audit_logs` is SELECT-only for authenticated admins; inserts use `service_role`.
+- `current_affair_mcqs` answer keys are available to the trusted Flask database role only
+  (migration 017); students receive answer-free questions through the API and grading feedback
+  only after a complete practice-quiz submission.
 
 Flask verifies Supabase-issued HS256 access tokens (`SUPABASE_JWT_SECRET`, `aud=authenticated`)
 via `app/common/security.py`. There is **no second password store**; `profiles.id` is a FK to
@@ -195,6 +198,12 @@ Migration order:
     server-only answer keys, and idempotent submission records.
 14. `014_student_dashboard_revision.sql` — student-owned revision schedules, server-timed review
     history, due reminders, and uniqueness preventing duplicate active topic reviews.
+15. `015_admin_teacher_portals.sql` — admin and teacher portal records, permissions, audit events,
+    and application settings.
+16. `016_doubt_assistant_current_affairs.sql` — pgvector knowledge chunks, private doubt conversations,
+    bilingual current-affairs sources, MCQs, editorial versions, and RLS.
+17. `017_current_affairs_quiz_answer_isolation.sql` — removes direct client-role access to
+    answer-bearing current-affairs MCQ rows.
 
 Migration 009 adds the versioned official-notification workflow. Create the configured Supabase
 Storage bucket (default `official-notifications`) as **private** before uploading documents; the

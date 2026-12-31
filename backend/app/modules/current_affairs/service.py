@@ -425,8 +425,12 @@ class CurrentAffairsService:
                 )
             )
         }
+        if not questions:
+            raise ConflictError("This current-affairs entry has no practice questions")
         if set(answers) - questions.keys():
             raise ValidationError("One or more question IDs are not part of this article")
+        if answers.keys() != questions.keys():
+            raise ValidationError("Answer every question before submitting the practice quiz")
         results = []
         correct = 0
         for question_id, question in questions.items():

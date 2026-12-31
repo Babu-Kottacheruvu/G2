@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 import pytest
 
-from app.common.errors import ConflictError, NotFoundError
+from app.common.errors import ConflictError, NotFoundError, ValidationError
 from app.extensions.database import db
 from app.modules.current_affairs.schemas import CurrentAffairInput
 from app.modules.current_affairs.service import CurrentAffairsService
@@ -79,6 +79,8 @@ def test_current_affairs_requires_verified_source_and_preserves_versions(app) ->
 
         public_article = service.get_public(article["id"], "student-1")
         assert "correct_option_id" not in public_article["questions"][0]
+        with pytest.raises(ValidationError, match="Answer every question"):
+            service.submit_quiz(article["id"], {})
         result = service.submit_quiz(article["id"], {public_article["questions"][0]["id"]: "A"})
         assert result["score"] == 1
         assert len(service.history(article["id"])) == 4

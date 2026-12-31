@@ -194,6 +194,8 @@ The first index run downloads the embedding model to the backend host. Configure
 `GROQ_DOUBT_TIMEOUT_SECONDS` as needed. Apply migration
 `016_doubt_assistant_current_affairs.sql` after migrations 001–015; this enables the Supabase
 `vector` extension and creates private chat/RAG tables and RLS policies.
+Apply `017_current_affairs_quiz_answer_isolation.sql` afterward to prevent direct student
+database reads of quiz answer keys.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -216,6 +218,8 @@ and does not publish content.
 
 Student APIs expose only published, non-deleted entries, support date/category/search filters,
 bookmarks, and server-graded practice questions (answer keys are withheld until quiz submission).
+The grading endpoint requires answers for every question before it returns answer keys and
+explanations; question rows are not directly selectable by authenticated client roles.
 Categories are `andhra_pradesh`, `national`, `international`, `economy`, `science_technology`,
 `environment`, `government_schemes`, `appointments`, `awards`, and `sports`.
 
@@ -297,13 +301,12 @@ backend/app/
   common/         Error hierarchy, responses, security, health
   middleware/     Request ID + structured access logging
   api/            /api/v1 blueprint aggregation
-  modules/        auth, users, syllabus, subjects, teachers, scheduling,
-                  lessons, ai_engine, quizzes, examinations, analytics,
-                  revision, admin
+  modules/        auth, users, syllabus, teachers, scheduling, lessons,
+                  quizzes, revision, admin, current_affairs, doubt_assistant
 migrations/       Alembic revisions (local SQLite dev)
   db_models/      Canonical PostgreSQL/Supabase SQLAlchemy ORM models
   db/
-    migrations/   Canonical PostgreSQL SQL migrations (001–010)
+    migrations/   Canonical PostgreSQL SQL migrations (001–017)
     seeds/        Clearly labeled demonstration seed
     run_migrations.py
   scripts/        validate_database.py (local PostgreSQL 18 validation)
@@ -320,6 +323,9 @@ and automated PostgreSQL tests.
 
 See [docs/architecture.md](docs/architecture.md) for layer responsibilities, request flow,
 authentication strategy, and phase roadmap.
+
+See [docs/production-readiness.md](docs/production-readiness.md) for the current integration matrix,
+verified test results, security finding, deployment blockers, and launch checklist.
 
 ## Roadmap
 

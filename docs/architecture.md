@@ -79,8 +79,10 @@ HTTP request
 - **Routing & guards:** `src/routes/ProtectedRoute.tsx` requires a restored session plus DB-backed role
   before rendering role-scoped layouts (`StudentLayout`, `TeacherLayout`, `AdminLayout`).
 - **Responsive shell:** `AppShell` provides a fixed sidebar on desktop and an animated drawer on mobile.
-- **PWA:** `vite-plugin-pwa` generates the service worker and web app manifest; API calls use
-  `NetworkFirst` caching. Only public environment variables (`VITE_*`) are exposed to the browser.
+- **PWA:** `vite-plugin-pwa` generates the service worker and web app manifest. Workbox precaches
+  the application shell; runtime API caching is disabled so authenticated responses are not shared
+  through the service-worker cache. Explicit user-scoped offline lesson/progress storage uses
+  IndexedDB.
 
 ## Data & external integrations
 
@@ -110,6 +112,10 @@ HTTP request
   `LESSON_GENERATION_TIMEOUT_SECONDS`, `LESSON_GENERATION_MAX_ATTEMPTS`,
   `LESSON_GENERATION_RETRY_BASE_SECONDS`, `LESSON_GENERATION_MAX_WORKERS`, and optional
   `GROQ_INPUT_COST_PER_MILLION_USD` / `GROQ_OUTPUT_COST_PER_MILLION_USD` cost rates.
+- **Current affairs and doubt assistant:** current-affairs articles use a separate human verification
+  workflow; the doubt assistant indexes only published lessons and approved references using
+  multilingual FastEmbed vectors and pgvector. See migrations 016–017 and the operational limits
+  in [production-readiness.md](./production-readiness.md).
 
 Lesson endpoints are documented with migration 011 in [database.md](./database.md). AI output is
 never itself proof of factual accuracy: every generated version must receive human source review.
