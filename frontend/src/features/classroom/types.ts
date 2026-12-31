@@ -18,6 +18,7 @@ export interface ClassroomSchedule {
   schedule_id: string | null;
   syllabus_version_id: string | null;
   entries: ClassroomScheduleEntry[];
+  is_offline_snapshot?: boolean;
 }
 
 export interface LessonCitation {

@@ -19,6 +19,8 @@ import {
 import { ErrorState, LoadingState } from '@/components/ui';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { paths } from '@/routes/paths';
+import { useAuthStore } from '@/stores/authStore';
+import { offlineStore, toPendingAttemptAnswers } from '@/pwa/offlineStore';
 import { quizService } from '../api/quizService';
 import {
   createRequestKey,
@@ -359,18 +361,34 @@ function ArrowBack() {
 export function AssessmentAttemptPage() {
   const { attemptId = '' } = useParams();
   const queryClient = useQueryClient();
+  const rawUserId = useAuthStore((state) => state.user?.id);
+  const userId = rawUserId == null ? null : String(rawUserId);
   const [language, setLanguage] = useState<Language>('en');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [questions, setQuestions] = useState<AttemptQuestion[]>([]);
   const [dirty, setDirty] = useState(false);
   const [remaining, setRemaining] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [offlinePending, setOfflinePending] = useState(false);
   const initializedId = useRef<string | null>(null);
   const submittedAutomatically = useRef(false);
   const submissionKey = useRef(createRequestKey('submit'));
   const attemptQuery = useQuery({
     queryKey: ['quizzes', 'attempt', attemptId],
-    queryFn: () => quizService.getAttempt(attemptId),
+    queryFn: async () => {
+      try {
+        return await quizService.getAttempt(attemptId);
+      } catch (error) {
+        if (!userId) throw error;
+        const saved = await offlineStore.getPendingAttempt(userId, attemptId);
+        if (!saved?.attemptSnapshot) throw error;
+        submissionKey.current = saved.submissionKey;
+        return {
+          ...saved.attemptSnapshot,
+          questions: saved.attemptSnapshot.questions ?? [],
+        };
+      }
+    },
     enabled: Boolean(attemptId),
     refetchInterval: (query) => (query.state.data?.status === 'in_progress' ? 30_000 : false),
   });
@@ -386,6 +404,20 @@ export function AssessmentAttemptPage() {
       ),
     onSuccess: (_attempt, snapshot) => {
       if (JSON.stringify(snapshot) === JSON.stringify(questions)) setDirty(false);
+    },
+    onError: () => {
+      const currentAttempt = attemptQuery.data;
+      if (!userId || !currentAttempt) return;
+      void offlineStore.savePendingAttempt({
+        key: `${userId}:${attemptId}`,
+        userId,
+        attemptId,
+        answers: toPendingAttemptAnswers(questions),
+        submissionKey: submissionKey.current,
+        state: 'draft',
+        updatedAt: new Date().toISOString(),
+        attemptSnapshot: { ...currentAttempt, questions },
+      });
     },
   });
   const saveAnswerBatch = saveMutation.mutate;
@@ -411,6 +443,35 @@ export function AssessmentAttemptPage() {
   });
   const attempt = attemptQuery.data;
   const isLive = attempt?.status === 'in_progress';
+
+  useEffect(() => {
+    if (!userId || attempt?.status !== 'in_progress' || !attempt.questions?.length) return;
+    void offlineStore.getPendingAttempt(userId, attemptId).then((saved) => {
+      if (saved && ['pending', 'syncing', 'failed'].includes(saved.state)) {
+        setOfflinePending(true);
+        submissionKey.current = saved.submissionKey;
+      }
+    });
+  }, [attempt, attemptId, userId]);
+
+  useEffect(() => {
+    if (!userId || attempt?.status !== 'in_progress' || !questions.length || offlinePending) return;
+    const timer = window.setTimeout(() => {
+      void offlineStore.savePendingAttempt({
+        key: `${userId}:${attemptId}`,
+        userId,
+        attemptId,
+        answers: toPendingAttemptAnswers(questions),
+        submissionKey: submissionKey.current,
+        state: 'draft',
+        updatedAt: new Date().toISOString(),
+        attemptSnapshot: { ...attempt, questions },
+      });
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [attempt, attemptId, offlinePending, questions, userId]);
 
   useDocumentTitle(attempt?.assessment.title ?? 'Assessment');
 
@@ -456,23 +517,47 @@ export function AssessmentAttemptPage() {
 
   const submit = useCallback(
     (confirmed: boolean) => {
-      if (attempt?.status !== 'in_progress' || submitMutation.isPending) return;
+      if (attempt?.status !== 'in_progress' || submitMutation.isPending || offlinePending) return;
       if (
         !confirmed &&
         !window.confirm('Submit this assessment now? Your answers can’t be changed afterward.')
       )
         return;
+      if (!navigator.onLine && userId) {
+        void offlineStore
+          .savePendingAttempt({
+            key: `${userId}:${attemptId}`,
+            userId,
+            attemptId,
+            answers: toPendingAttemptAnswers(questions),
+            submissionKey: submissionKey.current,
+            state: 'pending',
+            updatedAt: new Date().toISOString(),
+            attemptSnapshot: { ...attempt, questions },
+          })
+          .then(() => {
+            setDirty(false);
+            setOfflinePending(true);
+          });
+        return;
+      }
       submitMutation.mutate(questions);
     },
-    [attempt, questions, submitMutation],
+    [attempt, attemptId, offlinePending, questions, submitMutation, userId],
   );
 
   useEffect(() => {
-    if (isLive && questions.length > 0 && remaining <= 0 && !submittedAutomatically.current) {
+    if (
+      isLive &&
+      !offlinePending &&
+      questions.length > 0 &&
+      remaining <= 0 &&
+      !submittedAutomatically.current
+    ) {
       submittedAutomatically.current = true;
       submit(true);
     }
-  }, [isLive, questions.length, remaining, submit]);
+  }, [isLive, offlinePending, questions.length, remaining, submit]);
 
   const currentQuestion = questions[selectedIndex];
   const answeredCount = questions.filter((question) => question.selected_option_id !== null).length;
@@ -507,6 +592,19 @@ export function AssessmentAttemptPage() {
   }
   if (attempt.status !== 'in_progress') {
     return <SubmittedResult attempt={attempt} language={language} onLanguageChange={setLanguage} />;
+  }
+  if (offlinePending) {
+    return (
+      <section className="mx-auto max-w-2xl space-y-4 rounded-xl border border-amber-300 bg-amber-50 p-6">
+        <h1 className="text-xl font-bold text-amber-950">Attempt pending synchronization</h1>
+        <p className="text-sm leading-6 text-amber-900">
+          Your answers are stored on this device and will be sent when connectivity returns. This
+          attempt is not officially submitted or graded yet. Keep this account signed in on this
+          device until the server confirms the submission.
+        </p>
+        <p className="text-xs text-amber-800">Assessment: {attempt.assessment.title}</p>
+      </section>
+    );
   }
   if (!currentQuestion) {
     return (

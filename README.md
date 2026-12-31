@@ -52,6 +52,33 @@ npm run dev
 Open `http://localhost:5173`. Vite proxies `/api` to `http://127.0.0.1:5000` so no CORS setup is
 needed in development.
 
+### Install and use the PWA
+
+The service worker is enabled in production builds (not the Vite development server). Test the
+installable build with:
+
+```powershell
+cd frontend
+npm run build
+npm run preview
+```
+
+Open the preview URL in a supported browser. Use the browser's **Install app** action (desktop or
+Android) or **Add to Home Screen** on iOS. Production deployment must use HTTPS. Students can
+download an opened lesson from the classroom toolbar; lesson copies, notes, queued progress, and
+pending assessment submissions are stored in IndexedDB under the signed-in user's ID. When offline,
+the app can restore the last server-verified profile only while the matching Supabase session is
+still present; session tokens are never copied into offline storage. Queued work synchronizes while
+the app is open after connectivity returns, with a manual retry fallback; background sync is not
+configured. Workbox
+pre-caches only application assets and the navigation shell; authenticated API responses are never
+put in a shared service-worker cache. Pending assessment answers remain ungraded until the server
+confirms submission.
+
+Push delivery and notification preferences are not implemented in this deployment: they require
+VAPID keys, subscription and preference APIs, and a server-side push provider/worker. Browser
+notification permission alone does not enable push.
+
 ## Environment variables
 
 | File | Variable | Purpose |

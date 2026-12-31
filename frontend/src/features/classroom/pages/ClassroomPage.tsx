@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Download,
   Highlighter,
   LockKeyhole,
   Menu,
@@ -15,6 +16,7 @@ import {
   Plus,
   Printer,
   StickyNote,
+  Trash2,
   X,
 } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -22,6 +24,8 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { notificationService } from '@/services';
 import type { SyllabusTreeNode } from '@/types';
+import { useAuthStore } from '@/stores/authStore';
+import { offlineStore, withLocalNotes } from '@/pwa/offlineStore';
 import { classroomService } from '../api/classroomService';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { ClassroomQuizQuestionView, ClassroomQuizResultView } from '../components/ClassroomQuiz';
@@ -34,7 +38,12 @@ import {
   restoreSectionScrollTop,
   toggleSectionProgress,
 } from '../utils';
-import type { ClassroomLanguage, ClassroomProgress } from '../types';
+import type {
+  ClassroomLanguage,
+  ClassroomProgress,
+  ClassroomSchedule,
+  ClassroomScheduleEntry,
+} from '../types';
 
 function formatDate(date: string): string {
   return new Intl.DateTimeFormat('en-IN', {
@@ -123,6 +132,8 @@ export function ClassroomPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const reduceMotion = useReducedMotion();
+  const rawUserId = useAuthStore((state) => state.user?.id);
+  const userId = rawUserId == null ? null : String(rawUserId);
   const [language, setLanguage] = useState<ClassroomLanguage>('en');
   const [compare, setCompare] = useState(false);
   const [leftOpen, setLeftOpen] = useState(false);
@@ -134,6 +145,11 @@ export function ClassroomPage() {
   const [quizUnlocked, setQuizUnlocked] = useState(false);
   const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [offlineSaved, setOfflineSaved] = useState(false);
+  const [offlineSize, setOfflineSize] = useState(0);
+  const [storageUsage, setStorageUsage] = useState(0);
+  const [storageQuota, setStorageQuota] = useState<number | null>(null);
+  const [offlineMessage, setOfflineMessage] = useState('');
   const readerRef = useRef<HTMLElement>(null);
   const pendingLanguageAnchorRef = useRef<{
     sectionKey: string;
@@ -143,7 +159,41 @@ export function ClassroomPage() {
 
   const scheduleQuery = useQuery({
     queryKey: ['lessons', 'classroom', 'schedule'],
-    queryFn: classroomService.getSchedule,
+    queryFn: async (): Promise<ClassroomSchedule> => {
+      try {
+        return await classroomService.getSchedule();
+      } catch (error) {
+        if (!userId) throw error;
+        const downloaded = await offlineStore.listLessons(userId);
+        if (!downloaded.length) {
+          throw new Error(
+            'Class schedule is unavailable offline and no lessons have been downloaded.',
+          );
+        }
+        const entriesById = new Map<string, ClassroomScheduleEntry>();
+        for (const { lesson } of downloaded) {
+          entriesById.set(lesson.schedule_entry_id, {
+            id: lesson.schedule_entry_id,
+            topic_id: lesson.topic.id,
+            title: lesson.topic.title,
+            subject_id: lesson.subject.id,
+            subject_title: lesson.subject.title,
+            scheduled_date: lesson.scheduled_date,
+            duration_minutes: lesson.duration_minutes,
+            is_locked: false,
+            has_published_lesson: true,
+            is_completed: lesson.is_completed,
+            lesson_id: lesson.lesson.id,
+          });
+        }
+        return {
+          schedule_id: null,
+          syllabus_version_id: downloaded[0]?.lesson.syllabus_version_id ?? null,
+          entries: Array.from(entriesById.values()),
+          is_offline_snapshot: true,
+        };
+      }
+    },
   });
   const syllabusQuery = useQuery({
     queryKey: ['syllabus', 'active'],
@@ -160,9 +210,19 @@ export function ClassroomPage() {
 
   const lessonQuery = useQuery({
     queryKey: ['lessons', 'classroom', 'lesson', selectedEntryId, language],
-    queryFn: () => {
+    queryFn: async () => {
       if (!selectedEntryId) throw new Error('No classroom topic selected');
-      return classroomService.getLesson(selectedEntryId, language);
+      try {
+        return await classroomService.getLesson(selectedEntryId, language);
+      } catch (error) {
+        if (!userId) throw error;
+        const downloaded = await offlineStore.getLesson(userId, selectedEntryId, language);
+        if (!downloaded) {
+          throw new Error('This lesson is not available offline. Connect to download it first.');
+        }
+        const notes = await offlineStore.getNotes(userId, downloaded.lesson.lesson.id);
+        return withLocalNotes(downloaded.lesson, notes);
+      }
     },
     enabled: Boolean(selectedEntryId && selectedEntry && !selectedEntry.is_locked),
   });
@@ -196,14 +256,61 @@ export function ClassroomPage() {
 
   useEffect(() => {
     if (lessonQuery.data) {
-      setProgress(lessonQuery.data.progress);
-      setNoteDrafts(lessonQuery.data.progress.personal_notes);
       setQuizUnlocked(lessonQuery.data.is_completed);
       setActiveSectionKey(
         (current) => current ?? lessonQuery.data.lesson.content.sections[0]?.section_key ?? null,
       );
+      if (userId) {
+        void offlineStore
+          .getNotes(userId, lessonQuery.data.lesson.id)
+          .then((notes) => {
+            const next = withLocalNotes(lessonQuery.data, notes).progress;
+            setProgress(next);
+            setNoteDrafts(next.personal_notes);
+          })
+          .catch((error: unknown) => {
+            setProgress(lessonQuery.data.progress);
+            setNoteDrafts(lessonQuery.data.progress.personal_notes);
+            setOfflineMessage(
+              error instanceof Error
+                ? `Offline notes unavailable: ${error.message}`
+                : 'Offline notes unavailable.',
+            );
+          });
+      } else {
+        setProgress(lessonQuery.data.progress);
+        setNoteDrafts(lessonQuery.data.progress.personal_notes);
+      }
     }
-  }, [lessonQuery.data]);
+  }, [lessonQuery.data, userId]);
+
+  useEffect(() => {
+    if (!userId || !selectedEntryId) {
+      setOfflineSaved(false);
+      setOfflineSize(0);
+      return;
+    }
+    let active = true;
+    void Promise.all([
+      offlineStore.getLesson(userId, selectedEntryId, language),
+      offlineStore.listLessons(userId),
+      navigator.storage?.estimate?.() ?? Promise.resolve({ quota: undefined }),
+    ]).then(([item, lessons, estimate]) => {
+      if (!active) return;
+      setOfflineSaved(Boolean(item));
+      setOfflineSize(item ? new Blob([JSON.stringify(item.lesson)]).size : 0);
+      setStorageUsage(
+        lessons.reduce(
+          (total, downloaded) => total + new Blob([JSON.stringify(downloaded.lesson)]).size,
+          0,
+        ),
+      );
+      setStorageQuota(estimate.quota ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [userId, selectedEntryId, language, lessonQuery.data, offlineSaved]);
 
   const progressMutation = useMutation({
     mutationFn: (next: ClassroomProgress) => {
@@ -235,10 +342,7 @@ export function ClassroomPage() {
 
   useLayoutEffect(() => {
     const anchor = pendingLanguageAnchorRef.current;
-    if (
-      anchor?.language !== language ||
-      lessonQuery.data?.lesson.content.language !== language
-    ) {
+    if (anchor?.language !== language || lessonQuery.data?.lesson.content.language !== language) {
       return;
     }
 
@@ -281,7 +385,74 @@ export function ClassroomPage() {
 
   const updateProgress = (next: ClassroomProgress) => {
     setProgress(next);
-    progressMutation.mutate(next);
+    if (userId && lessonQuery.data) {
+      void offlineStore
+        .saveNotes(userId, lessonQuery.data.lesson.id, next.personal_notes)
+        .catch((error: unknown) => {
+          setOfflineMessage(
+            error instanceof Error
+              ? `Could not save notes offline: ${error.message}`
+              : 'Could not save notes offline.',
+          );
+        });
+      if (!navigator.onLine) {
+        if (selectedEntryId) {
+          void offlineStore
+            .savePendingProgress(userId, selectedEntryId, next)
+            .catch((error: unknown) => {
+              setOfflineMessage(
+                error instanceof Error
+                  ? `Could not queue progress for sync: ${error.message}`
+                  : 'Could not queue progress for sync.',
+              );
+            });
+        }
+        setOfflineMessage('Saved on this device; will sync when online.');
+        return;
+      }
+    }
+    progressMutation.mutate(next, {
+      onError: () => {
+        if (userId && selectedEntryId) {
+          void offlineStore.savePendingProgress(userId, selectedEntryId, next);
+          setOfflineMessage('Progress saved on this device and queued to sync.');
+        }
+      },
+    });
+  };
+
+  const downloadLesson = async () => {
+    if (!userId || !selectedEntryId || !lessonQuery.data) return;
+    try {
+      await offlineStore.saveLesson(userId, selectedEntryId, language, lessonQuery.data);
+      await offlineStore.saveNotes(userId, lessonQuery.data.lesson.id, progress.personal_notes);
+      const bytes = new Blob([JSON.stringify(lessonQuery.data)]).size;
+      setOfflineSaved(true);
+      setOfflineSize(bytes);
+      setOfflineMessage('Lesson saved for offline reading on this account.');
+    } catch (error) {
+      setOfflineMessage(
+        error instanceof Error
+          ? `Could not save this lesson offline: ${error.message}`
+          : 'Could not save this lesson offline.',
+      );
+    }
+  };
+
+  const removeDownloadedLesson = async () => {
+    if (!userId || !selectedEntryId || !lessonQuery.data) return;
+    try {
+      await offlineStore.removeLesson(userId, selectedEntryId, language);
+      setOfflineSaved(false);
+      setOfflineSize(0);
+      setOfflineMessage('Offline lesson copy removed.');
+    } catch (error) {
+      setOfflineMessage(
+        error instanceof Error
+          ? `Could not remove the offline copy: ${error.message}`
+          : 'Could not remove the offline copy.',
+      );
+    }
   };
 
   const toggleArrayKey = (
@@ -560,7 +731,7 @@ export function ClassroomPage() {
         onRetry={() => void scheduleQuery.refetch()}
       />
     );
-  if (!scheduleQuery.data?.schedule_id)
+  if (!scheduleQuery.data?.schedule_id && !scheduleQuery.data?.is_offline_snapshot)
     return (
       <EmptyState
         title="No published study plan"
@@ -798,8 +969,41 @@ export function ClassroomPage() {
           >
             <Printer className="h-3.5 w-3.5" /> Print / PDF
           </button>
+          {lessonQuery.data && userId ? (
+            offlineSaved ? (
+              <button
+                type="button"
+                onClick={() => void removeDownloadedLesson()}
+                className="flex min-h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800"
+                title={`Downloaded lesson · ${(offlineSize / 1024).toFixed(1)} KB`}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Offline saved · {(offlineSize / 1024).toFixed(1)}{' '}
+                KB
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void downloadLesson()}
+                className="flex min-h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" /> Download lesson
+              </button>
+            )
+          ) : null}
         </div>
       </div>
+      {offlineMessage ? (
+        <p role="status" className="text-xs text-slate-600">
+          {offlineMessage}
+        </p>
+      ) : null}
+      {userId ? (
+        <p className="text-right text-[11px] text-slate-500">
+          Offline downloads: {(storageUsage / (1024 * 1024)).toFixed(2)} MB
+          {storageQuota ? ` of ${(storageQuota / (1024 * 1024)).toFixed(0)} MB available` : ''}
+          {offlineSaved ? ` · current lesson ${(offlineSize / 1024).toFixed(1)} KB` : ''}
+        </p>
+      ) : null}
 
       {lessonQuery.isPending ? (
         <LoadingState label="Loading lesson…" />
