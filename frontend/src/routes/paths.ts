@@ -19,6 +19,7 @@ export const paths = {
     analytics: '/student/analytics',
     revision: '/student/revision',
     currentAffairs: '/student/current-affairs',
+    doubtAssistant: '/student/doubt-assistant',
   },
   teacher: {
     dashboard: '/teacher/dashboard',
@@ -41,5 +42,6 @@ export const paths = {
     analytics: '/admin/analytics',
     audit: '/admin/audit',
     settings: '/admin/settings',
+    currentAffairs: '/admin/current-affairs',
   },
 } as const;

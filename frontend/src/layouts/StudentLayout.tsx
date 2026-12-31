@@ -13,6 +13,7 @@ const studentNav: readonly NavItem[] = [
   { label: 'Analytics', to: paths.student.analytics },
   { label: 'Revision', to: paths.student.revision },
   { label: 'Current Affairs', to: paths.student.currentAffairs },
+  { label: 'Doubt Assistant', to: paths.student.doubtAssistant },
 ];
 
 export function StudentLayout() {

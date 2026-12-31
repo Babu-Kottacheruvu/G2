@@ -7,6 +7,7 @@ const adminNav: readonly NavItem[] = [
   { label: 'Users', to: paths.admin.users },
   { label: 'Roles', to: paths.admin.roles },
   { label: 'Syllabus', to: paths.admin.syllabus },
+  { label: 'Current affairs', to: paths.admin.currentAffairs },
   { label: 'Teachers', to: paths.admin.teachers },
   { label: 'Scheduling', to: paths.admin.scheduling },
   { label: 'Lessons', to: paths.admin.lessons },

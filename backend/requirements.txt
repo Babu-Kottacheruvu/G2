@@ -18,6 +18,7 @@ psycopg[binary]==3.2.3
 PyJWT==2.10.1
 supabase==2.9.1
 groq==0.14.0
+fastembed==0.5.1
 httpx>=0.27,<0.28
 
 # Official notification PDF extraction & OCR

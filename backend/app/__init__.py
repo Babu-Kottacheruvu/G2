@@ -16,6 +16,10 @@ from app.extensions.limiter import limiter
 from app.middleware import register_middleware
 from app.modules.admin.service import AdminPortalService
 from app.modules.auth.service import AuthService
+from app.modules.current_affairs import models as current_affairs_models  # noqa: F401
+from app.modules.current_affairs.service import CurrentAffairsService
+from app.modules.doubt_assistant import models as doubt_assistant_models  # noqa: F401
+from app.modules.doubt_assistant.service import DoubtAssistantService
 from app.modules.lessons.service import LessonGenerationService
 from app.modules.official_syllabus import NotificationExtractionService
 from app.modules.quizzes.service import AssessmentService
@@ -70,6 +74,8 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.extensions["lesson_generation_service"] = LessonGenerationService(settings)
     app.extensions["assessment_service"] = AssessmentService(settings)
     app.extensions["student_learning_service"] = StudentLearningService(settings)
+    app.extensions["current_affairs_service"] = CurrentAffairsService(settings)
+    app.extensions["doubt_assistant_service"] = DoubtAssistantService(settings)
     app.extensions["lesson_generation_executor"] = ThreadPoolExecutor(
         max_workers=settings.lesson_generation_max_workers,
         thread_name_prefix="lesson-generation",

@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     groq_model: str = "llama-3.3-70b-versatile"
     groq_syllabus_model: str = "llama-3.3-70b-versatile"
     groq_lesson_model: str = "llama-3.3-70b-versatile"
+    groq_doubt_model: str = "llama-3.3-70b-versatile"
+    groq_current_affairs_model: str = "llama-3.3-70b-versatile"
+    rag_embedding_model: str = "intfloat/multilingual-e5-small"
+    rag_embedding_dimensions: int = Field(default=384, ge=384, le=384)
+    rag_chunk_characters: int = Field(default=1200, ge=300, le=3000)
+    rag_min_similarity: float = Field(default=0.3, ge=0, le=1)
+    groq_doubt_timeout_seconds: int = Field(default=45, ge=5, le=120)
     groq_lesson_max_completion_tokens: int = Field(default=12_000, ge=1000, le=24_000)
     lesson_generation_timeout_seconds: int = Field(default=120, ge=10, le=300)
     lesson_generation_max_attempts: int = Field(default=3, ge=1, le=5)

@@ -7,6 +7,8 @@ from flask import Blueprint, Flask
 from app.api import health
 from app.modules.admin import routes as admin_routes
 from app.modules.auth import routes as auth_routes
+from app.modules.current_affairs import routes as current_affairs_routes
+from app.modules.doubt_assistant import routes as doubt_routes
 from app.modules.lessons import routes as lesson_routes
 from app.modules.official_syllabus import routes as official_syllabus_routes
 from app.modules.quizzes import routes as quiz_routes
@@ -33,6 +35,16 @@ api_v1_bp.register_blueprint(quiz_routes.admin_assessments_bp, url_prefix="/admi
 api_v1_bp.register_blueprint(quiz_routes.teacher_quizzes_bp, url_prefix="/teacher/portal")
 api_v1_bp.register_blueprint(quiz_routes.student_assessments_bp, url_prefix="/assessments")
 api_v1_bp.register_blueprint(revision_routes.student_learning_bp, url_prefix="/learning")
+api_v1_bp.register_blueprint(doubt_routes.doubt_bp, url_prefix="/doubt")
+api_v1_bp.register_blueprint(doubt_routes.admin_doubt_bp, url_prefix="/admin/doubt")
+api_v1_bp.register_blueprint(
+    current_affairs_routes.student_current_affairs_bp,
+    url_prefix="/current-affairs",
+)
+api_v1_bp.register_blueprint(
+    current_affairs_routes.admin_current_affairs_bp,
+    url_prefix="/admin/current-affairs",
+)
 
 
 def register_api(app: Flask) -> None:

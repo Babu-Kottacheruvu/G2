@@ -178,6 +178,63 @@ measured from server-recorded start and completion timestamps. Apply
 | GET | `/api/v1/learning/revision/notifications` | List due in-app revision reminders |
 | PUT | `/api/v1/learning/revision/notifications/{id}/read` | Mark an owned reminder as read |
 
+## AI doubt assistant
+
+The student doubt assistant uses only the current published bilingual lessons and approved lesson
+references. Administrators can rebuild its chunk index with `POST /api/v1/admin/doubt/index`.
+Chunks retain lesson/reference IDs, section keys, topic and subject IDs, and source pages. The
+multilingual `intfloat/multilingual-e5-small` FastEmbed model creates 384-dimensional vectors;
+PostgreSQL stores/searches vectors with pgvector cosine distance. Groq generates a bilingual
+structured answer from retrieved chunks. The answer's citations are built from those database
+records, not from model-generated URLs. Low-confidence or empty retrieval returns a limitation
+message instead of calling Groq. Chat history is private to the authenticated student.
+
+The first index run downloads the embedding model to the backend host. Configure
+`RAG_EMBEDDING_MODEL`, `RAG_CHUNK_CHARACTERS`, `RAG_MIN_SIMILARITY`, `GROQ_DOUBT_MODEL`, and
+`GROQ_DOUBT_TIMEOUT_SECONDS` as needed. Apply migration
+`016_doubt_assistant_current_affairs.sql` after migrations 001–015; this enables the Supabase
+`vector` extension and creates private chat/RAG tables and RLS policies.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/v1/doubt/ask` | Ground a Telugu or English question in approved content |
+| GET | `/api/v1/doubt/conversations` | List this student's conversations |
+| GET | `/api/v1/doubt/conversations/{id}` | Read owned conversation messages and citations |
+| DELETE | `/api/v1/doubt/conversations/{id}` | Soft-delete an owned conversation |
+| GET | `/api/v1/doubt/suggestions` | Suggest topics from published lessons |
+| POST | `/api/v1/admin/doubt/index` | Rebuild chunks from published lessons and approved references |
+
+## Daily current affairs
+
+Current affairs reuse the existing `current_affairs` and shared `bookmarks` tables. Admin APIs
+support manual drafts and Groq-assisted bilingual preparation from administrator-supplied source
+text. Entries follow the backend-enforced `DRAFT → AI_GENERATED → UNDER_REVIEW → VERIFIED →
+PUBLISHED → ARCHIVED` workflow. Verification records the administrator and source details; only
+verified entries can be published, and published entries cannot be edited in place. Each edit and
+workflow action creates a recoverable version. AI preparation does not fetch or invent news sources,
+and does not publish content.
+
+Student APIs expose only published, non-deleted entries, support date/category/search filters,
+bookmarks, and server-graded practice questions (answer keys are withheld until quiz submission).
+Categories are `andhra_pradesh`, `national`, `international`, `economy`, `science_technology`,
+`environment`, `government_schemes`, `appointments`, `awards`, and `sports`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/current-affairs` | Browse published entries with date/category/search filters |
+| GET | `/api/v1/current-affairs/{id}` | Read a published bilingual article, sources, and answer-hidden MCQs |
+| PUT | `/api/v1/current-affairs/{id}/bookmark` | Save/remove an authenticated student's bookmark |
+| GET | `/api/v1/current-affairs/bookmarks` | List the authenticated student's saved articles |
+| POST | `/api/v1/current-affairs/{id}/quiz` | Submit answers and receive server-side grading |
+| GET/POST | `/api/v1/admin/current-affairs` | Search entries / create a manual draft |
+| PUT | `/api/v1/admin/current-affairs/{id}` | Edit an unverified draft and create a version |
+| POST | `/api/v1/admin/current-affairs/generate` | Prepare an unverified draft from supplied source text |
+| POST | `/api/v1/admin/current-affairs/{id}/submit` | Submit draft for review |
+| POST | `/api/v1/admin/current-affairs/{id}/verify` | Verify bilingual content and supporting sources |
+| POST | `/api/v1/admin/current-affairs/{id}/publish` | Publish verified content |
+| POST | `/api/v1/admin/current-affairs/{id}/archive` | Archive a published entry |
+| GET | `/api/v1/admin/current-affairs/{id}/history` | Read editor and workflow version history |
+
 ## API response contract
 
 Success:

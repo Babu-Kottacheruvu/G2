@@ -34,6 +34,9 @@ import { AdminSettingsPage } from '@/features/admin/pages/AdminSettingsPage';
 import { TeacherPortalDashboardPage } from '@/features/teachers/pages/TeacherPortalDashboardPage';
 import { TeacherAssignmentsPage } from '@/features/teachers/pages/TeacherAssignmentsPage';
 import { TeacherQuizzesPage } from '@/features/teachers/pages/TeacherQuizzesPage';
+import { StudentCurrentAffairsPage } from '@/features/current-affairs/pages/StudentCurrentAffairsPage';
+import { AdminCurrentAffairsPage } from '@/features/current-affairs/pages/AdminCurrentAffairsPage';
+import { StudentDoubtAssistantPage } from '@/features/doubt-assistant/pages/StudentDoubtAssistantPage';
 
 export function AppRoutes() {
   return (
@@ -67,16 +70,8 @@ export function AppRoutes() {
           <Route path={paths.student.assessmentAttempt} element={<AssessmentAttemptPage />} />
           <Route path={paths.student.analytics} element={<StudentAnalyticsPage />} />
           <Route path={paths.student.revision} element={<StudentRevisionPage />} />
-          <Route
-            path={paths.student.currentAffairs}
-            element={
-              <FeaturePlaceholder
-                title="Current Affairs"
-                description="Andhra Pradesh and national current affairs."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.student.currentAffairs} element={<StudentCurrentAffairsPage />} />
+          <Route path={paths.student.doubtAssistant} element={<StudentDoubtAssistantPage />} />
         </Route>
       </Route>
 
@@ -115,6 +110,7 @@ export function AppRoutes() {
           <Route path={paths.admin.users} element={<AdminUsersPage />} />
           <Route path={paths.admin.roles} element={<AdminRolesPage />} />
           <Route path={paths.admin.syllabus} element={<AdminSyllabusPage />} />
+          <Route path={paths.admin.currentAffairs} element={<AdminCurrentAffairsPage />} />
           <Route path={paths.admin.teachers} element={<AdminTeachersPage />} />
           <Route path={paths.admin.scheduling} element={<AdminSchedulingPage />} />
           <Route path={paths.admin.lessons} element={<LessonStudioPage />} />
