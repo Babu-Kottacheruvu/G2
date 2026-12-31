@@ -42,6 +42,9 @@ export const lessonService = {
       reviewer_note,
     }),
 
+  submitLesson: (id: string): Promise<GeneratedLesson> =>
+    apiClient.post<GeneratedLesson>(`/admin/lessons/${encodeURIComponent(id)}/submit`),
+
   approveLesson: (id: string, reviewer_note: string): Promise<GeneratedLesson> =>
     apiClient.post<GeneratedLesson>(`/admin/lessons/${encodeURIComponent(id)}/approve`, {
       reviewer_note,

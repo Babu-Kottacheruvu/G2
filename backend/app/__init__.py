@@ -14,6 +14,7 @@ from app.extensions import init_extensions
 from app.extensions.database import db
 from app.extensions.limiter import limiter
 from app.middleware import register_middleware
+from app.modules.admin.service import AdminPortalService
 from app.modules.auth.service import AuthService
 from app.modules.lessons.service import LessonGenerationService
 from app.modules.official_syllabus import NotificationExtractionService
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     # Composition root: explicit dependency injection of services.
     app.extensions["user_service"] = UserService(UserRepository(db.session))
     app.extensions["auth_service"] = AuthService(settings)
+    app.extensions["admin_portal_service"] = AdminPortalService(settings)
     app.extensions["notification_extraction_service"] = NotificationExtractionService(settings)
     app.extensions["scheduling_service"] = SchedulingService()
     app.extensions["lesson_generation_service"] = LessonGenerationService(settings)

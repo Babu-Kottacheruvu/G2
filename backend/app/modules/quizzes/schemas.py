@@ -185,6 +185,11 @@ class AssessmentDefinitionCreate(StrictModel):
         return self
 
 
+class AssessmentReviewRequest(StrictModel):
+    approved: bool
+    reviewer_note: str | None = Field(default=None, max_length=2000)
+
+
 class AttemptStartRequest(StrictModel):
     idempotency_key: str = Field(min_length=8, max_length=80)
 
@@ -212,6 +217,7 @@ class AttemptSubmitRequest(StrictModel):
 
 __all__ = [
     "AssessmentDefinitionCreate",
+    "AssessmentReviewRequest",
     "AttemptAnswerBatch",
     "AttemptStartRequest",
     "AttemptSubmitRequest",

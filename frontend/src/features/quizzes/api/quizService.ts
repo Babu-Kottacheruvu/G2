@@ -54,7 +54,30 @@ export const quizService = {
     apiClient.post<Assessment>(ADMIN_ASSESSMENTS, payload),
   publishAssessment: (assessmentId: string) =>
     apiClient.post<Assessment>(`${ADMIN_ASSESSMENTS}/${encodeURIComponent(assessmentId)}/publish`),
+  submitAdminAssessment: (assessmentId: string) =>
+    apiClient.post<Assessment>(`${ADMIN_ASSESSMENTS}/${encodeURIComponent(assessmentId)}/submit`),
+  reviewAssessment: (
+    assessmentId: string,
+    approved: boolean,
+    reviewer_note: string | null,
+  ) =>
+    apiClient.post<Assessment>(
+      `${ADMIN_ASSESSMENTS}/${encodeURIComponent(assessmentId)}/review`,
+      { approved, reviewer_note },
+    ),
   listAssessments: () => apiClient.get<{ assessments: Assessment[] }>(STUDENT_ASSESSMENTS),
+  listTeacherAssessments: () =>
+    apiClient.get<{ assessments: Assessment[] }>('/teacher/portal/assessments'),
+  listTeacherQuestions: () =>
+    apiClient.get<{ questions: AdminQuestion[] }>('/teacher/portal/questions'),
+  createTeacherQuestion: (question: QuestionDraft) =>
+    apiClient.post<AdminQuestion>('/teacher/portal/questions', question),
+  createTeacherAssessment: (payload: AssessmentCreatePayload) =>
+    apiClient.post<Assessment>('/teacher/portal/assessments', payload),
+  submitTeacherAssessment: (assessmentId: string) =>
+    apiClient.post<Assessment>(
+      `/teacher/portal/assessments/${encodeURIComponent(assessmentId)}/submit`,
+    ),
   startAttempt: (assessmentId: string, idempotencyKey: string) =>
     apiClient.post<Attempt>(`${STUDENT_ASSESSMENTS}/${encodeURIComponent(assessmentId)}/attempts`, {
       idempotency_key: idempotencyKey,

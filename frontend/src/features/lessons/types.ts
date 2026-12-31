@@ -73,6 +73,15 @@ export interface GeneratedLesson {
     authors?: string | null;
   }[];
   status: LessonStatus;
+  workflow_state:
+    | 'DRAFT'
+    | 'GENERATING'
+    | 'GENERATED'
+    | 'UNDER_REVIEW'
+    | 'NEEDS_REVISION'
+    | 'APPROVED'
+    | 'PUBLISHED'
+    | 'ARCHIVED';
   is_current: boolean;
   model_name: string;
   prompt_tokens: number;

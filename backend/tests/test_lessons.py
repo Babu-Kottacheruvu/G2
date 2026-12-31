@@ -310,6 +310,13 @@ def test_lesson_generation_requires_approval_before_student_publication(app) -> 
         with pytest.raises(ConflictError):
             service.publish_lesson(str(lesson.id), "admin-user")
 
+        with pytest.raises(ConflictError):
+            service.approve_lesson(
+                str(lesson.id),
+                LessonReviewRequest(),
+                "admin-user",
+            )
+        service.submit_lesson(str(lesson.id), actor_id="admin-user", actor_role="admin")
         approved = service.approve_lesson(
             str(lesson.id),
             LessonReviewRequest(reviewer_note="Reviewed English and Telugu sections."),
@@ -342,6 +349,7 @@ def _publish_lesson_for_classroom(
     assert result is not None and result.generated_lesson_id
     lesson = db.session.get(GeneratedLesson, result.generated_lesson_id)
     assert lesson is not None
+    service.submit_lesson(str(lesson.id), actor_id="admin-user", actor_role="admin")
     service.approve_lesson(str(lesson.id), LessonReviewRequest(), "admin-user")
     service.publish_lesson(str(lesson.id), "admin-user")
 
@@ -492,6 +500,7 @@ def test_generation_reuses_only_an_approved_current_lesson(app) -> None:
         assert generated is not None and generated.generated_lesson_id
         lesson = db.session.get(GeneratedLesson, generated.generated_lesson_id)
         assert lesson is not None
+        service.submit_lesson(str(lesson.id), actor_id="admin-user", actor_role="admin")
         service.approve_lesson(str(lesson.id), LessonReviewRequest(), "admin-user")
         service.publish_lesson(str(lesson.id), "admin-user")
 

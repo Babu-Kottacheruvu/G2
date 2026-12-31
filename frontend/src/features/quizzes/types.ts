@@ -103,6 +103,17 @@ export interface Assessment {
   question_types: QuestionType[];
   max_attempts: number;
   status: 'draft' | 'published' | 'archived';
+  workflow_state?:
+    | 'DRAFT'
+    | 'GENERATING'
+    | 'GENERATED'
+    | 'UNDER_REVIEW'
+    | 'NEEDS_REVISION'
+    | 'APPROVED'
+    | 'PUBLISHED'
+    | 'ARCHIVED';
+  created_by?: string;
+  review_note?: string | null;
   published_at: string | null;
 }
 

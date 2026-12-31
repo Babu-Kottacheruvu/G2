@@ -60,6 +60,14 @@ def _staff_guard(func: Any) -> Any:
     return require_roles("admin", "teacher")(require_permission("can_review_ai_lessons")(func))
 
 
+def _approval_guard(func: Any) -> Any:
+    return require_roles("admin")(require_permission("can_approve_content")(func))
+
+
+def _publication_guard(func: Any) -> Any:
+    return require_roles("admin")(require_permission("can_publish_content")(func))
+
+
 @admin_lessons_bp.get("/references")
 @limiter.limit("60 per minute")
 @_staff_guard
@@ -152,7 +160,16 @@ def get_generation(job_id: str) -> tuple[Response, int]:
 @_staff_guard
 def list_lessons() -> tuple[Response, int]:
     status = request.args.get("status")
-    allowed_statuses = {"pending_review", "approved", "published", "rejected", "archived"}
+    allowed_statuses = {
+        "pending_review",
+        "approved",
+        "published",
+        "rejected",
+        "archived",
+        "generated",
+        "under_review",
+        "needs_revision",
+    }
     if status is not None and status not in allowed_statuses:
         raise BadRequestError("Unsupported lesson status filter")
     return success_response(
@@ -194,9 +211,36 @@ def update_lesson(lesson_id: str) -> tuple[Response, int]:
     )
 
 
-@admin_lessons_bp.post("/<lesson_id>/approve")
+@admin_lessons_bp.post("/<lesson_id>/submit")
 @limiter.limit("20 per minute")
 @_staff_guard
+def submit_lesson(lesson_id: str) -> tuple[Response, int]:
+    return success_response(
+        _service().submit_lesson(
+            lesson_id,
+            actor_id=str(g.current_user.id),
+            actor_role=g.current_user.role,
+        ),
+        message="Lesson submitted for administrative review",
+    )
+
+
+@admin_lessons_bp.get("/<lesson_id>/history")
+@limiter.limit("60 per minute")
+@_staff_guard
+def lesson_history(lesson_id: str) -> tuple[Response, int]:
+    return success_response(
+        _service().lesson_history(
+            lesson_id,
+            actor_id=str(g.current_user.id),
+            actor_role=g.current_user.role,
+        )
+    )
+
+
+@admin_lessons_bp.post("/<lesson_id>/approve")
+@limiter.limit("20 per minute")
+@_approval_guard
 def approve_lesson(lesson_id: str) -> tuple[Response, int]:
     payload = _parse(LessonReviewRequest)
     return success_response(
@@ -212,7 +256,7 @@ def approve_lesson(lesson_id: str) -> tuple[Response, int]:
 
 @admin_lessons_bp.post("/<lesson_id>/reject")
 @limiter.limit("20 per minute")
-@_staff_guard
+@_approval_guard
 def reject_lesson(lesson_id: str) -> tuple[Response, int]:
     payload = _parse(LessonReviewRequest)
     return success_response(
@@ -228,7 +272,7 @@ def reject_lesson(lesson_id: str) -> tuple[Response, int]:
 
 @admin_lessons_bp.post("/<lesson_id>/publish")
 @limiter.limit("10 per minute")
-@_staff_guard
+@_publication_guard
 def publish_lesson(lesson_id: str) -> tuple[Response, int]:
     return success_response(
         _service().publish_lesson(

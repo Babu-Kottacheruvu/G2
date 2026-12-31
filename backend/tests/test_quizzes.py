@@ -18,6 +18,7 @@ from app.modules.quizzes.engine import grade_responses, question_count_for_topic
 from app.modules.quizzes.models import AssessmentAttempt
 from app.modules.quizzes.schemas import (
     AssessmentDefinitionCreate,
+    AssessmentReviewRequest,
     AttemptAnswerBatch,
     AttemptAnswerUpdate,
     AttemptStartRequest,
@@ -32,6 +33,15 @@ from app.modules.scheduling.models import (
     StudentScheduleProgress,
     SyllabusSchedulePlan,
 )
+
+
+def _approve_assessment(service: AssessmentService, assessment_id: str) -> None:
+    service.submit_assessment(assessment_id, "admin-user")
+    service.review_assessment(
+        assessment_id,
+        AssessmentReviewRequest(approved=True),
+        "admin-user",
+    )
 
 
 def _seed_tree() -> dict[str, str]:
@@ -214,6 +224,7 @@ def test_attempt_hides_answers_then_grades_and_preserves_question_version(app) -
                 "admin-user",
             )
         assessment = service.create_assessment(_assessment(tree), "admin-user")
+        _approve_assessment(service, assessment["id"])
         service.publish_assessment(assessment["id"], "admin-user")
 
         started = service.start_attempt(
@@ -295,6 +306,7 @@ def test_cumulative_assessment_uses_completed_topics_and_configured_bands(app) -
             ),
             "admin-user",
         )
+        _approve_assessment(service, assessment["id"])
         service.publish_assessment(assessment["id"], "admin-user")
         with pytest.raises(ConflictError, match="Complete at least one"):
             service.start_attempt(
@@ -427,6 +439,7 @@ def test_attempt_start_idempotency_is_scoped_and_expiration_is_server_graded(app
             _assessment(tree, question_count=1),
             "admin-user",
         )
+        _approve_assessment(service, assessment["id"])
         service.publish_assessment(assessment["id"], "admin-user")
 
         payload = AttemptStartRequest(idempotency_key="same-start-key")
@@ -436,6 +449,7 @@ def test_attempt_start_idempotency_is_scoped_and_expiration_is_server_graded(app
 
         other = _assessment(tree, question_count=1).model_copy(update={"title": "Another quiz"})
         other_assessment = service.create_assessment(other, "admin-user")
+        _approve_assessment(service, other_assessment["id"])
         service.publish_assessment(other_assessment["id"], "admin-user")
         with pytest.raises(ConflictError, match="different assessment"):
             service.start_attempt("student-one", other_assessment["id"], payload)

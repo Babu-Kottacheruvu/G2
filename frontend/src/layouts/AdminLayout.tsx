@@ -5,6 +5,7 @@ import { AppShell, type NavItem } from './AppShell';
 const adminNav: readonly NavItem[] = [
   { label: 'Dashboard', to: paths.admin.dashboard },
   { label: 'Users', to: paths.admin.users },
+  { label: 'Roles', to: paths.admin.roles },
   { label: 'Syllabus', to: paths.admin.syllabus },
   { label: 'Teachers', to: paths.admin.teachers },
   { label: 'Scheduling', to: paths.admin.scheduling },
@@ -12,6 +13,7 @@ const adminNav: readonly NavItem[] = [
   { label: 'Question bank', to: paths.admin.questionBank },
   { label: 'Assessments', to: paths.admin.assessments },
   { label: 'Analytics', to: paths.admin.analytics },
+  { label: 'Audit log', to: paths.admin.audit },
   { label: 'Settings', to: paths.admin.settings },
 ];
 

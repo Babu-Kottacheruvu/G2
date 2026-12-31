@@ -244,6 +244,22 @@ export function LessonStudioPage() {
       setErrorMessage(lessonError(error));
     },
   });
+  const submitMutation = useMutation({
+    mutationFn: () => {
+      if (!lesson) throw new Error('Choose a lesson draft to submit.');
+      return lessonService.submitLesson(lesson.id);
+    },
+    onSuccess: async (updated) => {
+      setErrorMessage('');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['lessons', 'detail', updated.id] }),
+        queryClient.invalidateQueries({ queryKey: ['lessons', 'review-list'] }),
+      ]);
+    },
+    onError: (error) => {
+      setErrorMessage(lessonError(error));
+    },
+  });
   const rejectMutation = useMutation({
     mutationFn: () => {
       if (!lesson) throw new Error('Choose a lesson draft to reject.');
@@ -313,7 +329,10 @@ export function LessonStudioPage() {
   );
   const isSaving = saveMutation.isPending;
   const isReviewing =
-    approveMutation.isPending || rejectMutation.isPending || publishMutation.isPending;
+    submitMutation.isPending ||
+    approveMutation.isPending ||
+    rejectMutation.isPending ||
+    publishMutation.isPending;
 
   function submitGeneration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -388,8 +407,8 @@ export function LessonStudioPage() {
     }
   }
 
-  const selectedStatus = lesson?.status;
-  const canEdit = selectedStatus === 'pending_review' || selectedStatus === 'rejected';
+  const workflowState = lesson?.workflow_state;
+  const canEdit = workflowState === 'GENERATED' || workflowState === 'NEEDS_REVISION';
 
   return (
     <div className="space-y-7">
@@ -758,7 +777,7 @@ export function LessonStudioPage() {
               <div className="flex flex-wrap items-start justify-between gap-4 border-y border-slate-200 bg-white px-4 py-4 sm:px-5">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
-                    {lesson.status.replaceAll('_', ' ')} · Version {lesson.version_number}
+                    {lesson.workflow_state.replaceAll('_', ' ').toLowerCase()} · Version {lesson.version_number}
                   </p>
                   <h2 className="mt-1 text-xl font-bold text-slate-900">
                     {lesson.content.english.title}
@@ -1048,7 +1067,17 @@ export function LessonStudioPage() {
                         {isSaving ? 'Saving edits…' : 'Save edits'}
                       </button>
                     ) : null}
-                    {lesson.status === 'pending_review' ? (
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        onClick={() => submitMutation.mutate()}
+                        disabled={isDirty || isReviewing}
+                        className="rounded-md bg-violet-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                      >
+                        {submitMutation.isPending ? 'Submitting…' : 'Submit for review'}
+                      </button>
+                    ) : null}
+                    {workflowState === 'UNDER_REVIEW' && isAdmin ? (
                       <>
                         <button
                           type="button"
@@ -1072,7 +1101,7 @@ export function LessonStudioPage() {
                         </button>
                       </>
                     ) : null}
-                    {lesson.status === 'approved' ? (
+                    {workflowState === 'APPROVED' && isAdmin ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -1084,7 +1113,7 @@ export function LessonStudioPage() {
                         Publish approved version
                       </button>
                     ) : null}
-                    {lesson.status === 'published' && lesson.is_current ? (
+                    {workflowState === 'PUBLISHED' && lesson.is_current ? (
                       <span className="inline-flex items-center gap-2 rounded bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
                         <Check className="h-4 w-4" aria-hidden="true" />
                         Published and current

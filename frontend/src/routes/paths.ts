@@ -22,6 +22,7 @@ export const paths = {
   },
   teacher: {
     dashboard: '/teacher/dashboard',
+    assignments: '/teacher/assignments',
     classroom: '/teacher/classroom',
     lessons: '/teacher/lessons',
     quizzes: '/teacher/quizzes',
@@ -30,6 +31,7 @@ export const paths = {
   admin: {
     dashboard: '/admin/dashboard',
     users: '/admin/users',
+    roles: '/admin/roles',
     syllabus: '/admin/syllabus',
     teachers: '/admin/teachers',
     scheduling: '/admin/scheduling',
@@ -37,6 +39,7 @@ export const paths = {
     questionBank: '/admin/question-bank',
     assessments: '/admin/assessments',
     analytics: '/admin/analytics',
+    audit: '/admin/audit',
     settings: '/admin/settings',
   },
 } as const;

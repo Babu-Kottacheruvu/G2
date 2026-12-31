@@ -10,7 +10,6 @@ import {
   UnauthorizedPage,
   VerifyEmailPage,
 } from '@/features/auth';
-import { DashboardPage } from '@/features/dashboard';
 import { StudentDashboardPage } from '@/features/dashboard/pages/StudentDashboardPage';
 import { StudentRevisionPage } from '@/features/revision';
 import { LessonStudioPage } from '@/features/lessons/pages/LessonStudioPage';
@@ -27,6 +26,14 @@ import {
 import { AdminLayout, StudentLayout, TeacherLayout } from '@/layouts';
 import { ProtectedRoute } from './ProtectedRoute';
 import { paths } from './paths';
+import { AdminPortalDashboardPage } from '@/features/admin/pages/AdminPortalDashboardPage';
+import { AdminUsersPage } from '@/features/admin/pages/AdminUsersPage';
+import { AdminRolesPage } from '@/features/admin/pages/AdminRolesPage';
+import { AdminAuditLogPage } from '@/features/admin/pages/AdminAuditLogPage';
+import { AdminSettingsPage } from '@/features/admin/pages/AdminSettingsPage';
+import { TeacherPortalDashboardPage } from '@/features/teachers/pages/TeacherPortalDashboardPage';
+import { TeacherAssignmentsPage } from '@/features/teachers/pages/TeacherAssignmentsPage';
+import { TeacherQuizzesPage } from '@/features/teachers/pages/TeacherQuizzesPage';
 
 export function AppRoutes() {
   return (
@@ -75,7 +82,8 @@ export function AppRoutes() {
 
       <Route element={<ProtectedRoute requiredRole="teacher" />}>
         <Route element={<TeacherLayout />}>
-          <Route path={paths.teacher.dashboard} element={<DashboardPage role="teacher" />} />
+          <Route path={paths.teacher.dashboard} element={<TeacherPortalDashboardPage />} />
+          <Route path={paths.teacher.assignments} element={<TeacherAssignmentsPage />} />
           <Route
             path={paths.teacher.classroom}
             element={
@@ -87,16 +95,7 @@ export function AppRoutes() {
             }
           />
           <Route path={paths.teacher.lessons} element={<LessonStudioPage />} />
-          <Route
-            path={paths.teacher.quizzes}
-            element={
-              <FeaturePlaceholder
-                title="Quizzes"
-                description="Author and publish practice quizzes."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.teacher.quizzes} element={<TeacherQuizzesPage />} />
           <Route
             path={paths.teacher.analytics}
             element={
@@ -112,17 +111,9 @@ export function AppRoutes() {
 
       <Route element={<ProtectedRoute requiredRole="admin" />}>
         <Route element={<AdminLayout />}>
-          <Route path={paths.admin.dashboard} element={<DashboardPage role="admin" />} />
-          <Route
-            path={paths.admin.users}
-            element={
-              <FeaturePlaceholder
-                title="Users"
-                description="User directory and role management."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.admin.dashboard} element={<AdminPortalDashboardPage />} />
+          <Route path={paths.admin.users} element={<AdminUsersPage />} />
+          <Route path={paths.admin.roles} element={<AdminRolesPage />} />
           <Route path={paths.admin.syllabus} element={<AdminSyllabusPage />} />
           <Route path={paths.admin.teachers} element={<AdminTeachersPage />} />
           <Route path={paths.admin.scheduling} element={<AdminSchedulingPage />} />
@@ -139,16 +130,8 @@ export function AppRoutes() {
               />
             }
           />
-          <Route
-            path={paths.admin.settings}
-            element={
-              <FeaturePlaceholder
-                title="Settings"
-                description="Platform configuration."
-                phase="Phase 2"
-              />
-            }
-          />
+          <Route path={paths.admin.audit} element={<AdminAuditLogPage />} />
+          <Route path={paths.admin.settings} element={<AdminSettingsPage />} />
         </Route>
       </Route>
 

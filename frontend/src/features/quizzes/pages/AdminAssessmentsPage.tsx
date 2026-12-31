@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, CircleHelp, Send } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
+import { useAuthStore } from '@/stores/authStore';
 import { notificationService } from '@/services';
 import type { SyllabusTreeNode } from '@/types';
 import { quizService } from '../api/quizService';
@@ -52,6 +53,7 @@ function assessmentKindLabel(kind: AssessmentKind): string {
 export function AdminAssessmentsPage() {
   useDocumentTitle('Assessment configuration');
   const queryClient = useQueryClient();
+  const currentUserId = useAuthStore((state) => state.user?.id);
   const syllabusQuery = useQuery({
     queryKey: ['syllabus', 'active'],
     queryFn: notificationService.getActiveSyllabus,
@@ -89,6 +91,7 @@ export function AdminAssessmentsPage() {
   const [questionTypes, setQuestionTypes] = useState<QuestionType[]>(['single_choice']);
   const [bandCounts, setBandCounts] = useState([10, 20, 30, 50, 75]);
   const [message, setMessage] = useState<string | null>(null);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
   const createMutation = useMutation({
     mutationFn: (payload: AssessmentCreatePayload) => quizService.createAssessment(payload),
@@ -112,6 +115,35 @@ export function AdminAssessmentsPage() {
       setMessage('Assessment published. Students can now begin eligible attempts.');
       await queryClient.invalidateQueries({ queryKey: ['quizzes', 'admin', 'assessments'] });
       await queryClient.invalidateQueries({ queryKey: ['quizzes', 'assessments'] });
+    },
+  });
+  const submitMutation = useMutation({
+    mutationFn: (assessmentId: string) => quizService.submitAdminAssessment(assessmentId),
+    onSuccess: async () => {
+      setMessage('Assessment submitted for administrative review.');
+      await queryClient.invalidateQueries({ queryKey: ['quizzes', 'admin', 'assessments'] });
+    },
+  });
+  const reviewMutation = useMutation({
+    mutationFn: ({
+      assessmentId,
+      approved,
+    }: {
+      assessmentId: string;
+      approved: boolean;
+    }) =>
+      quizService.reviewAssessment(
+        assessmentId,
+        approved,
+        reviewNotes[assessmentId]?.trim() || null,
+      ),
+    onSuccess: async (_assessment, variables) => {
+      setMessage(
+        variables.approved
+          ? 'Assessment approved for publication.'
+          : 'Revision requested from the author.',
+      );
+      await queryClient.invalidateQueries({ queryKey: ['quizzes', 'admin', 'assessments'] });
     },
   });
 
@@ -627,7 +659,7 @@ export function AdminAssessmentsPage() {
                       <span
                         className={`border px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${assessment.status === 'published' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-300 bg-slate-50 text-slate-700'}`}
                       >
-                        {assessment.status}
+                        {(assessment.workflow_state ?? assessment.status).replaceAll('_', ' ')}
                       </span>
                       <span className="text-xs font-semibold text-violet-800">
                         {assessmentKindLabel(assessment.kind)}
@@ -649,7 +681,9 @@ export function AdminAssessmentsPage() {
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
-                    {assessment.status === 'draft' ? (
+                    {(assessment.workflow_state === 'DRAFT' ||
+                      assessment.workflow_state === 'NEEDS_REVISION' ||
+                      (!assessment.workflow_state && assessment.status === 'draft')) ? (
                       <>
                         <p
                           className={`inline-flex items-center gap-1.5 text-xs font-semibold ${ready ? 'text-emerald-800' : 'text-amber-900'}`}
@@ -661,29 +695,81 @@ export function AdminAssessmentsPage() {
                           )}
                           {eligibleCount} verified / {requiredCount} required
                         </p>
-                        <button
+                        {assessment.created_by === currentUserId ? <button
                           type="button"
-                          disabled={!ready || publishMutation.isPending || verifiedQuery.isPending}
-                          onClick={() => {
-                            publishMutation.mutate(assessment.id);
-                          }}
-                          className="inline-flex min-h-10 items-center gap-2 bg-emerald-800 px-4 text-sm font-semibold text-white hover:bg-emerald-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                          disabled={submitMutation.isPending}
+                          onClick={() => submitMutation.mutate(assessment.id)}
+                          className="inline-flex min-h-10 items-center gap-2 bg-violet-800 px-4 text-sm font-semibold text-white hover:bg-violet-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                         >
                           <Send className="h-4 w-4" aria-hidden="true" />
-                          {publishMutation.isPending
-                            ? 'Publishing…'
-                            : ready
-                              ? 'Publish assessment'
-                              : 'Verify more questions'}
-                        </button>
+                          {submitMutation.isPending ? 'Submitting…' : 'Submit for review'}
+                        </button> : <p className="text-xs text-slate-500">The quiz author must submit this draft.</p>}
                       </>
                     ) : (
-                      <p className="text-xs font-medium text-emerald-800">
-                        Available to eligible students
-                        {assessment.published_at
-                          ? ` · ${new Date(assessment.published_at).toLocaleDateString('en-IN')}`
-                          : ''}
-                      </p>
+                      <>
+                        {assessment.workflow_state === 'UNDER_REVIEW' ? (
+                          <div className="flex flex-col items-stretch gap-2">
+                            <textarea
+                              rows={2}
+                              value={reviewNotes[assessment.id] ?? ''}
+                              onChange={(event) =>
+                                setReviewNotes({
+                                  ...reviewNotes,
+                                  [assessment.id]: event.target.value,
+                                })
+                              }
+                              placeholder="Reviewer feedback (required for revision requests)"
+                              className="w-full rounded border border-slate-300 px-2 py-1.5 text-xs"
+                            />
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                disabled={!ready || reviewMutation.isPending}
+                                onClick={() =>
+                                  reviewMutation.mutate({
+                                    assessmentId: assessment.id,
+                                    approved: true,
+                                  })
+                                }
+                                className="rounded bg-emerald-800 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!reviewNotes[assessment.id]?.trim() || reviewMutation.isPending}
+                                onClick={() =>
+                                  reviewMutation.mutate({
+                                    assessmentId: assessment.id,
+                                    approved: false,
+                                  })
+                                }
+                                className="rounded border border-red-300 px-3 py-2 text-xs font-semibold text-red-800 disabled:opacity-50"
+                              >
+                                Request revision
+                              </button>
+                            </div>
+                          </div>
+                        ) : assessment.workflow_state === 'APPROVED' ? (
+                          <button
+                            type="button"
+                            disabled={!ready || publishMutation.isPending || verifiedQuery.isPending}
+                            onClick={() => publishMutation.mutate(assessment.id)}
+                            className="inline-flex min-h-10 items-center gap-2 bg-emerald-800 px-4 text-sm font-semibold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:bg-slate-300"
+                          >
+                            {publishMutation.isPending ? 'Publishing…' : ready ? 'Publish assessment' : 'Verify more questions'}
+                          </button>
+                        ) : assessment.workflow_state === 'PUBLISHED' || assessment.status === 'published' ? (
+                          <p className="text-xs font-medium text-emerald-800">
+                            Available to eligible students
+                            {assessment.published_at
+                              ? ` · ${new Date(assessment.published_at).toLocaleDateString('en-IN')}`
+                              : ''}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-slate-500">This draft is awaiting submission by its author.</p>
+                        )}
+                      </>
                     )}
                   </div>
                 </article>

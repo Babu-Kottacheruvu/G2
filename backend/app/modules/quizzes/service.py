@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from app.common.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.config.settings import Settings
 from app.extensions.database import db
+from app.modules.admin.models import AdminAuditLog, ContentWorkflowEvent, PortalSetting
 from app.modules.lessons.models import ApprovedLessonReference
 from app.modules.official_syllabus.models import (
     OfficialSyllabusVersion,
@@ -33,6 +34,7 @@ from app.modules.quizzes.models import (
 )
 from app.modules.quizzes.schemas import (
     AssessmentDefinitionCreate,
+    AssessmentReviewRequest,
     AttemptAnswerBatch,
     AttemptStartRequest,
     QuestionDraft,
@@ -127,6 +129,84 @@ class AssessmentService:
             prior_version_id=None,
         )
 
+    def create_teacher_question(
+        self, draft: QuestionDraft, created_by: str
+    ) -> dict[str, Any]:
+        from app.modules.admin.service import AdminPortalService
+
+        setting = db.session.get(PortalSetting, "teacher_quiz_submission_enabled")
+        if setting is not None and setting.value is False:
+            raise ConflictError("Teacher quiz submission is disabled by an administrator")
+        nodes = self._validate_question_scope(draft)
+        AdminPortalService(self.settings).assert_teacher_topic_access(
+            created_by,
+            syllabus_version_id=draft.syllabus_version_id,
+            topic_id=draft.topic_node_id,
+            subject_id=str(nodes["subject"].id),
+        )
+        result = self._insert_question_version(
+            draft,
+            created_by,
+            nodes=nodes,
+            is_ai_generated=False,
+            stable_id=None,
+            version_number=1,
+            prior_version_id=None,
+            commit=False,
+        )
+        question = db.session.scalar(
+            select(AssessmentQuestionVersion).where(
+                AssessmentQuestionVersion.stable_id == result["id"],
+                AssessmentQuestionVersion.is_current.is_(True),
+            )
+        )
+        if question is None:
+            raise ConflictError("Teacher question draft could not be loaded after creation")
+        question.verification_status = "pending_review"
+        db.session.add(
+            ContentWorkflowEvent(
+                entity_type="question",
+                entity_id=str(question.stable_id),
+                from_state="DRAFT",
+                to_state="UNDER_REVIEW",
+                actor_id=created_by,
+            )
+        )
+        db.session.add(
+            AdminAuditLog(
+                actor_id=created_by,
+                action="question.submitted",
+                entity_type="question",
+                entity_id=str(question.stable_id),
+                old_values={"verification_status": "draft"},
+                new_values={"verification_status": "pending_review"},
+            )
+        )
+        db.session.commit()
+        return self._serialize_question_admin(question)
+
+    def list_teacher_questions(self, actor_id: str, *, limit: int = 100) -> dict[str, Any]:
+        questions = db.session.scalars(
+            select(AssessmentQuestionVersion)
+            .where(
+                AssessmentQuestionVersion.created_by == actor_id,
+                AssessmentQuestionVersion.is_current.is_(True),
+            )
+            .order_by(AssessmentQuestionVersion.created_at.desc())
+            .limit(limit)
+        )
+        return {"questions": [self._serialize_question_admin(row) for row in questions]}
+
+    def list_teacher_assessments(self, actor_id: str) -> dict[str, Any]:
+        assessments = db.session.scalars(
+            select(AssessmentDefinition)
+            .where(AssessmentDefinition.created_by == actor_id)
+            .order_by(AssessmentDefinition.updated_at.desc())
+        )
+        return {
+            "assessments": [self._serialize_assessment(item) for item in assessments]
+        }
+
     def update_question(
         self, stable_id: str, draft: QuestionDraft, created_by: str
     ) -> dict[str, Any]:
@@ -175,10 +255,35 @@ class AssessmentService:
             raise NotFoundError("Question not found")
         if question.verification_status not in {"draft", "pending_review", "rejected"}:
             raise ConflictError("Only an unverified current question can be reviewed")
+        previous_status = question.verification_status
         question.verification_status = "verified" if payload.verified else "rejected"
         question.reviewer_note = payload.reviewer_note
         question.reviewed_by = reviewer_id
         question.reviewed_at = datetime.now(UTC)
+        target_state = "APPROVED" if payload.verified else "NEEDS_REVISION"
+        db.session.add(
+            ContentWorkflowEvent(
+                entity_type="question",
+                entity_id=str(question.stable_id),
+                from_state="UNDER_REVIEW",
+                to_state=target_state,
+                actor_id=reviewer_id,
+                comments=payload.reviewer_note,
+            )
+        )
+        db.session.add(
+            AdminAuditLog(
+                actor_id=reviewer_id,
+                action=f"question.{target_state.lower()}",
+                entity_type="question",
+                entity_id=str(question.stable_id),
+                old_values={"verification_status": previous_status},
+                new_values={
+                    "verification_status": question.verification_status,
+                    "reviewer_note": payload.reviewer_note,
+                },
+            )
+        )
         db.session.commit()
         return self._serialize_question_admin(question)
 
@@ -290,8 +395,123 @@ class AssessmentService:
             created_by=created_by,
         )
         db.session.add(row)
+        db.session.add(
+            AdminAuditLog(
+                actor_id=created_by,
+                action="assessment.draft_created",
+                entity_type="assessment",
+                entity_id=str(row.id),
+                new_values={"workflow_state": "DRAFT", "kind": row.kind},
+            )
+        )
         db.session.commit()
         return self._serialize_assessment(row)
+
+    def submit_assessment(self, assessment_id: str, actor_id: str) -> dict[str, Any]:
+        assessment = db.session.scalar(
+            select(AssessmentDefinition)
+            .where(AssessmentDefinition.id == assessment_id)
+            .with_for_update()
+        )
+        if assessment is None:
+            raise NotFoundError("Assessment not found")
+        if str(assessment.created_by) != actor_id:
+            raise ForbiddenError("Only the assessment author can submit it")
+        if assessment.workflow_state not in {"DRAFT", "NEEDS_REVISION"}:
+            raise ConflictError("Only a draft or revised assessment can be submitted")
+        previous_state = assessment.workflow_state
+        assessment.workflow_state = "UNDER_REVIEW"
+        assessment.review_note = None
+        db.session.add(
+            ContentWorkflowEvent(
+                entity_type="assessment",
+                entity_id=str(assessment.id),
+                from_state=previous_state,
+                to_state="UNDER_REVIEW",
+                actor_id=actor_id,
+            )
+        )
+        db.session.add(
+            AdminAuditLog(
+                actor_id=actor_id,
+                action="assessment.submitted",
+                entity_type="assessment",
+                entity_id=str(assessment.id),
+                old_values={"workflow_state": previous_state},
+                new_values={"workflow_state": "UNDER_REVIEW"},
+            )
+        )
+        db.session.commit()
+        return self._serialize_assessment(assessment)
+
+    def create_teacher_assessment(
+        self, payload: AssessmentDefinitionCreate, actor_id: str
+    ) -> dict[str, Any]:
+        from app.modules.admin.service import AdminPortalService
+
+        setting = db.session.get(PortalSetting, "teacher_quiz_submission_enabled")
+        if setting is not None and setting.value is False:
+            raise ConflictError("Teacher quiz submission is disabled by an administrator")
+        if (
+            payload.kind != "topic"
+            or payload.topic_node_id is None
+            or payload.subject_node_id is None
+        ):
+            raise ValidationError(
+                "Teacher-created assessments must be topic quizzes in an assigned subject"
+            )
+        AdminPortalService(self.settings).assert_teacher_topic_access(
+            actor_id,
+            syllabus_version_id=payload.syllabus_version_id,
+            topic_id=payload.topic_node_id,
+            subject_id=payload.subject_node_id,
+        )
+        return self.create_assessment(payload, actor_id)
+
+    def review_assessment(
+        self,
+        assessment_id: str,
+        payload: AssessmentReviewRequest,
+        reviewer_id: str,
+    ) -> dict[str, Any]:
+        assessment = db.session.scalar(
+            select(AssessmentDefinition)
+            .where(AssessmentDefinition.id == assessment_id)
+            .with_for_update()
+        )
+        if assessment is None:
+            raise NotFoundError("Assessment not found")
+        if assessment.workflow_state != "UNDER_REVIEW":
+            raise ConflictError("Only a submitted assessment can be reviewed")
+        previous_state = assessment.workflow_state
+        target_state = "APPROVED" if payload.approved else "NEEDS_REVISION"
+        assessment.workflow_state = target_state
+        assessment.review_note = payload.reviewer_note
+        db.session.add(
+            ContentWorkflowEvent(
+                entity_type="assessment",
+                entity_id=str(assessment.id),
+                from_state=previous_state,
+                to_state=target_state,
+                actor_id=reviewer_id,
+                comments=payload.reviewer_note,
+            )
+        )
+        db.session.add(
+            AdminAuditLog(
+                actor_id=reviewer_id,
+                action=f"assessment.{target_state.lower()}",
+                entity_type="assessment",
+                entity_id=str(assessment.id),
+                old_values={"workflow_state": previous_state},
+                new_values={
+                    "workflow_state": target_state,
+                    "reviewer_note": payload.reviewer_note,
+                },
+            )
+        )
+        db.session.commit()
+        return self._serialize_assessment(assessment)
 
     def publish_assessment(self, assessment_id: str, published_by: str) -> dict[str, Any]:
         assessment = db.session.scalar(
@@ -301,8 +521,8 @@ class AssessmentService:
         )
         if assessment is None:
             raise NotFoundError("Assessment not found")
-        if assessment.status != "draft":
-            raise ConflictError("Only draft assessments can be published")
+        if assessment.status != "draft" or assessment.workflow_state != "APPROVED":
+            raise ConflictError("Only an explicitly approved assessment can be published")
         active = self._active_syllabus_version()
         if active is None or str(active.id) != str(assessment.syllabus_version_id):
             raise ConflictError("Assessment must use the active approved syllabus version")
@@ -317,6 +537,26 @@ class AssessmentService:
         assessment.status = "published"
         assessment.published_by = published_by
         assessment.published_at = datetime.now(UTC)
+        assessment.workflow_state = "PUBLISHED"
+        db.session.add(
+            ContentWorkflowEvent(
+                entity_type="assessment",
+                entity_id=str(assessment.id),
+                from_state="APPROVED",
+                to_state="PUBLISHED",
+                actor_id=published_by,
+            )
+        )
+        db.session.add(
+            AdminAuditLog(
+                actor_id=published_by,
+                action="assessment.published",
+                entity_type="assessment",
+                entity_id=str(assessment.id),
+                old_values={"workflow_state": "APPROVED"},
+                new_values={"workflow_state": "PUBLISHED"},
+            )
+        )
         db.session.commit()
         return self._serialize_assessment(assessment)
 
@@ -821,6 +1061,9 @@ class AssessmentService:
             "question_types": assessment.question_types,
             "max_attempts": assessment.max_attempts,
             "status": assessment.status,
+            "workflow_state": assessment.workflow_state,
+            "created_by": str(assessment.created_by),
+            "review_note": assessment.review_note,
             "published_at": _as_iso(assessment.published_at),
         }
 

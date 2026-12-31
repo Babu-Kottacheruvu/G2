@@ -21,6 +21,12 @@ from app.common.errors import (
 )
 from app.config.settings import Settings
 from app.extensions.database import db
+from app.modules.admin.models import (
+    AdminAuditLog,
+    ContentWorkflowEvent,
+    GeneratedLessonRevision,
+    PortalSetting,
+)
 from app.modules.lessons.inference import GroqLessonGenerator
 from app.modules.lessons.models import ApprovedLessonReference, GeneratedLesson, LessonGenerationJob
 from app.modules.lessons.prompts import PROMPT_VERSION
@@ -96,6 +102,7 @@ def _serialize_lesson(lesson: GeneratedLesson) -> dict[str, Any]:
         "traceability": lesson.traceability,
         "source_catalog": lesson.source_catalog,
         "status": lesson.status,
+        "workflow_state": lesson.workflow_state,
         "is_current": lesson.is_current,
         "prompt_version": lesson.prompt_version,
         "model_name": lesson.model_name,
@@ -208,6 +215,9 @@ class LessonGenerationService:
     def create_generation(
         self, payload: LessonGenerationRequest, user_id: str, user_role: str = "admin"
     ) -> tuple[dict[str, Any], bool]:
+        generation_setting = db.session.get(PortalSetting, "lesson_generation_enabled")
+        if generation_setting is not None and generation_setting.value is False:
+            raise ConflictError("Lesson generation is disabled by an administrator")
         prepared = self._prepare_context(payload)
         self._assert_subject_access(user_id, user_role, prepared["subject"]["id"])
         fingerprint = self._fingerprint(payload, prepared)
@@ -236,6 +246,14 @@ class LessonGenerationService:
             job.cached = True
             job.completed_at = datetime.now(UTC)
         db.session.add(job)
+        if cached_lesson is None:
+            self._record_workflow_transition(
+                entity_type="generation_job",
+                entity_id=str(job.id),
+                from_state="DRAFT",
+                to_state="GENERATING",
+                actor_id=user_id,
+            )
         db.session.commit()
         return _serialize_job(job), cached_lesson is None
 
@@ -333,6 +351,7 @@ class LessonGenerationService:
                     traceability=traceability,
                     source_catalog=prepared["source_catalog"],
                     status="pending_review",
+                    workflow_state="GENERATED",
                     generation_fingerprint=fingerprint,
                     prompt_version=PROMPT_VERSION,
                     model_name=self.settings.groq_lesson_model,
@@ -343,6 +362,20 @@ class LessonGenerationService:
                 )
                 db.session.add(lesson)
                 db.session.flush()
+                self._record_workflow_transition(
+                    entity_type="generation_job",
+                    entity_id=str(job.id),
+                    from_state="GENERATING",
+                    to_state="GENERATED",
+                    actor_id=str(job.created_by),
+                )
+                self._record_workflow_transition(
+                    entity_type="lesson",
+                    entity_id=str(lesson.id),
+                    from_state="GENERATING",
+                    to_state="GENERATED",
+                    actor_id=str(job.created_by),
+                )
                 job.generated_lesson_id = lesson.id
                 job.status = "completed"
                 job.prompt_tokens = prompt_tokens
@@ -394,7 +427,19 @@ class LessonGenerationService:
         if actor_role == "teacher":
             query = query.where(GeneratedLesson.subject_id.in_(self._teacher_subject_ids(actor_id)))
         if status:
-            query = query.where(GeneratedLesson.status == status)
+            if status in {
+                "draft",
+                "generating",
+                "generated",
+                "under_review",
+                "needs_revision",
+                "approved",
+                "published",
+                "archived",
+            }:
+                query = query.where(GeneratedLesson.workflow_state == status.upper())
+            else:
+                query = query.where(GeneratedLesson.status == status)
         return [_serialize_lesson(item) for item in db.session.scalars(query)]
 
     def get_lesson(self, lesson_id: str, *, actor_id: str, actor_role: str) -> dict[str, Any]:
@@ -414,7 +459,7 @@ class LessonGenerationService:
     ) -> dict[str, Any]:
         lesson = self._get_lesson(lesson_id)
         self._assert_subject_access(actor_id, actor_role, str(lesson.subject_id))
-        if lesson.status not in {"pending_review", "rejected"}:
+        if lesson.workflow_state not in {"GENERATED", "NEEDS_REVISION"}:
             raise ConflictError("Only a lesson draft can be edited")
         prepared = self._prepare_context(
             LessonGenerationRequest(
@@ -429,9 +474,30 @@ class LessonGenerationService:
             required_subtopic_ids=prepared["subtopic_ids"],
             allowed_references=prepared["allowed_references"],
         )
+        previous_revision = int(
+            db.session.scalar(
+                select(func.max(GeneratedLessonRevision.revision_number)).where(
+                    GeneratedLessonRevision.lesson_id == lesson.id
+                )
+            )
+            or 0
+        )
+        db.session.add(
+            GeneratedLessonRevision(
+                lesson_id=str(lesson.id),
+                revision_number=previous_revision + 1,
+                content=lesson.content,
+                traceability=lesson.traceability,
+                workflow_state=lesson.workflow_state,
+                review_note=lesson.review_note,
+                actor_id=actor_id,
+            )
+        )
         lesson.content = content.model_dump(mode="json")
         lesson.traceability = traceability
-        lesson.status = "pending_review"
+        lesson.status = (
+            "rejected" if lesson.workflow_state == "NEEDS_REVISION" else "pending_review"
+        )
         lesson.review_note = payload.reviewer_note
         lesson.approved_by = None
         lesson.approved_at = None
@@ -445,17 +511,28 @@ class LessonGenerationService:
         reviewer_id: str,
         reviewer_role: str = "admin",
     ) -> dict[str, Any]:
+        if reviewer_role != "admin":
+            raise ForbiddenError("Only administrators can approve lesson content")
         lesson = self._get_lesson(lesson_id)
         self._assert_subject_access(reviewer_id, reviewer_role, str(lesson.subject_id))
-        if lesson.status != "pending_review":
+        if lesson.workflow_state != "UNDER_REVIEW":
             raise ConflictError("Only a pending lesson draft can be approved")
         if not (lesson.traceability or {}).get("publishable", False):
             raise ConflictError("Resolve lesson traceability and quality findings before approval")
         lesson.status = "approved"
+        lesson.workflow_state = "APPROVED"
         lesson.approved_by = reviewer_id
         lesson.approved_at = datetime.now(UTC)
         lesson.review_note = payload.reviewer_note
         lesson.is_current = False
+        self._record_workflow_transition(
+            entity_type="lesson",
+            entity_id=str(lesson.id),
+            from_state="UNDER_REVIEW",
+            to_state="APPROVED",
+            actor_id=reviewer_id,
+            comments=payload.reviewer_note,
+        )
         db.session.commit()
         return _serialize_lesson(lesson)
 
@@ -466,14 +543,26 @@ class LessonGenerationService:
         reviewer_id: str,
         reviewer_role: str = "admin",
     ) -> dict[str, Any]:
+        if reviewer_role != "admin":
+            raise ForbiddenError("Only administrators can request lesson revisions")
         lesson = self._get_lesson(lesson_id)
         self._assert_subject_access(reviewer_id, reviewer_role, str(lesson.subject_id))
-        if lesson.status not in {"pending_review", "approved"}:
-            raise ConflictError("Only an un-published lesson can be rejected")
+        if lesson.workflow_state != "UNDER_REVIEW":
+            raise ConflictError("Only a submitted lesson can be returned for revision")
+        previous_state = lesson.workflow_state
         lesson.status = "rejected"
+        lesson.workflow_state = "NEEDS_REVISION"
         lesson.is_current = False
         lesson.approved_by = reviewer_id
         lesson.review_note = payload.reviewer_note
+        self._record_workflow_transition(
+            entity_type="lesson",
+            entity_id=str(lesson.id),
+            from_state=previous_state,
+            to_state="NEEDS_REVISION",
+            actor_id=reviewer_id,
+            comments=payload.reviewer_note,
+        )
         db.session.commit()
         return _serialize_lesson(lesson)
 
@@ -483,9 +572,16 @@ class LessonGenerationService:
         publisher_id: str,
         publisher_role: str = "admin",
     ) -> dict[str, Any]:
+        if publisher_role != "admin":
+            raise ForbiddenError("Only administrators can publish lesson content")
         lesson = self._get_lesson(lesson_id)
         self._assert_subject_access(publisher_id, publisher_role, str(lesson.subject_id))
-        if lesson.status != "approved" or not lesson.approved_by or not lesson.approved_at:
+        if (
+            lesson.workflow_state != "APPROVED"
+            or lesson.status != "approved"
+            or not lesson.approved_by
+            or not lesson.approved_at
+        ):
             raise ConflictError("Only an explicitly approved lesson can be published")
         if not (lesson.traceability or {}).get("publishable", False):
             raise ConflictError("Lesson traceability is not complete enough to publish")
@@ -497,14 +593,126 @@ class LessonGenerationService:
             )
         )
         for previous in active_lessons:
+            previous_state = previous.workflow_state
             previous.is_current = False
             previous.status = "archived"
+            previous.workflow_state = "ARCHIVED"
+            self._record_workflow_transition(
+                entity_type="lesson",
+                entity_id=str(previous.id),
+                from_state=previous_state,
+                to_state="ARCHIVED",
+                actor_id=publisher_id,
+            )
         lesson.status = "published"
+        lesson.workflow_state = "PUBLISHED"
         lesson.is_current = True
         lesson.published_at = datetime.now(UTC)
         lesson.approved_by = lesson.approved_by or publisher_id
+        self._record_workflow_transition(
+            entity_type="lesson",
+            entity_id=str(lesson.id),
+            from_state="APPROVED",
+            to_state="PUBLISHED",
+            actor_id=publisher_id,
+        )
         db.session.commit()
         return _serialize_lesson(lesson)
+
+    def submit_lesson(
+        self, lesson_id: str, *, actor_id: str, actor_role: str
+    ) -> dict[str, Any]:
+        lesson = self._get_lesson(lesson_id)
+        self._assert_subject_access(actor_id, actor_role, str(lesson.subject_id))
+        if lesson.workflow_state not in {"GENERATED", "NEEDS_REVISION"}:
+            raise ConflictError("Only generated or revised lesson content can be submitted")
+        previous_state = lesson.workflow_state
+        lesson.workflow_state = "UNDER_REVIEW"
+        lesson.status = "pending_review"
+        lesson.review_note = None
+        self._record_workflow_transition(
+            entity_type="lesson",
+            entity_id=str(lesson.id),
+            from_state=previous_state,
+            to_state="UNDER_REVIEW",
+            actor_id=actor_id,
+        )
+        db.session.commit()
+        return _serialize_lesson(lesson)
+
+    def lesson_history(self, lesson_id: str, *, actor_id: str, actor_role: str) -> dict[str, Any]:
+        lesson = self._get_lesson(lesson_id)
+        self._assert_subject_access(actor_id, actor_role, str(lesson.subject_id))
+        revisions = db.session.scalars(
+            select(GeneratedLessonRevision)
+            .where(GeneratedLessonRevision.lesson_id == lesson.id)
+            .order_by(GeneratedLessonRevision.revision_number.desc())
+        )
+        events = db.session.scalars(
+            select(ContentWorkflowEvent)
+            .where(
+                ContentWorkflowEvent.entity_type == "lesson",
+                ContentWorkflowEvent.entity_id == lesson.id,
+            )
+            .order_by(ContentWorkflowEvent.created_at.desc())
+        )
+        return {
+            "revisions": [
+                {
+                    "id": str(item.id),
+                    "revision_number": item.revision_number,
+                    "content": item.content,
+                    "traceability": item.traceability,
+                    "workflow_state": item.workflow_state,
+                    "review_note": item.review_note,
+                    "actor_id": str(item.actor_id),
+                    "created_at": item.created_at.isoformat(),
+                }
+                for item in revisions
+            ],
+            "transitions": [
+                {
+                    "id": str(item.id),
+                    "from_state": item.from_state,
+                    "to_state": item.to_state,
+                    "actor_id": str(item.actor_id),
+                    "comments": item.comments,
+                    "created_at": item.created_at.isoformat(),
+                }
+                for item in events
+            ],
+        }
+
+    @staticmethod
+    def _record_workflow_transition(
+        *,
+        entity_type: str,
+        entity_id: str,
+        from_state: str,
+        to_state: str,
+        actor_id: str,
+        comments: str | None = None,
+    ) -> None:
+        db.session.add(
+            ContentWorkflowEvent(
+                entity_type=entity_type,
+                entity_id=entity_id,
+                from_state=from_state,
+                to_state=to_state,
+                actor_id=actor_id,
+                comments=comments,
+            )
+        )
+        db.session.add(
+            AdminAuditLog(
+                actor_id=actor_id,
+                action=f"{entity_type}.{to_state.lower()}",
+                entity_type=entity_type,
+                entity_id=entity_id,
+                old_values={"workflow_state": from_state},
+                new_values={"workflow_state": to_state, "comments": comments},
+            )
+        )
 
     def active_lesson(
         self, profile_id: str, syllabus_version_id: str, topic_id: str

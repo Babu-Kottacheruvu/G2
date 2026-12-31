@@ -164,6 +164,7 @@ class GeneratedLesson(db.Model):  # type: ignore[name-defined, misc]
     traceability = db.Column(JSONColumn, nullable=False, default=dict)
     source_catalog = db.Column(JSONColumn, nullable=False, default=list)
     status = db.Column(String(24), nullable=False, default="pending_review")
+    workflow_state = db.Column(String(24), nullable=False, default="GENERATED")
     is_current = db.Column(Boolean, nullable=False, default=False)
     generation_fingerprint = db.Column(String(64), nullable=False)
     prompt_version = db.Column(String(80), nullable=False)

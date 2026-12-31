@@ -88,6 +88,8 @@ class AssessmentDefinition(db.Model):  # type: ignore[name-defined, misc]
     question_types = db.Column(JSONColumn, nullable=False, default=lambda: ["single_choice"])
     max_attempts = db.Column(Integer, nullable=False, default=0)
     status = db.Column(String(16), nullable=False, default="draft", index=True)
+    workflow_state = db.Column(String(24), nullable=False, default="DRAFT")
+    review_note = db.Column(Text, nullable=True)
     created_by = db.Column(ProfileId, nullable=False)
     published_by = db.Column(ProfileId, nullable=True)
     published_at = db.Column(DateTime(timezone=True), nullable=True)
