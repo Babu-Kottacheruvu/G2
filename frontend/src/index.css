@@ -3,11 +3,255 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: light;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    --navy: #0b1020;
+    --navy-raised: #111a32;
+    --violet: #7257e8;
+    --violet-strong: #5e45d6;
+    --paper: #f7f8fc;
+    --ink: #182033;
+    --muted: #5c6478;
+    --line: #e5e8f0;
+  }
+
   html {
+    min-width: 320px;
+    background: var(--paper);
     font-family:
       Inter,
       system-ui,
       -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
       sans-serif;
+  }
+
+  body {
+    min-width: 320px;
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  [lang="te"],
+  .telugu-copy {
+    font-family: "Noto Sans Telugu", "Nirmala UI", Gautami, sans-serif;
+    line-height: 1.9;
+    overflow-wrap: anywhere;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    color: var(--ink);
+    background-color: #fff;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select {
+    min-height: 2.75rem;
+  }
+
+  textarea {
+    min-height: 5rem;
+  }
+
+  main h1 {
+    letter-spacing: -0.035em;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #788095;
+    opacity: 1;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 3px solid #8068e8;
+    outline-offset: 3px;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+
+  ::selection {
+    color: #fff;
+    background: #5e45d6;
+  }
+}
+
+@layer components {
+  [class~="border-slate-200"][class~="bg-white"] {
+    border-color: var(--line);
+    box-shadow: 0 14px 34px -32px rgb(17 26 50 / 38%);
+  }
+
+  .auth-scene {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at 12% 10%, rgb(114 87 232 / 12%), transparent 34rem),
+      radial-gradient(ellipse at 90% 92%, rgb(184 172 235 / 14%), transparent 32rem),
+      #f7f8fc;
+  }
+
+  .auth-scene::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background-image: linear-gradient(rgb(11 16 32 / 3%) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(11 16 32 / 3%) 1px, transparent 1px);
+    background-size: 48px 48px;
+    content: "";
+    mask-image: linear-gradient(to bottom, #000, transparent 75%);
+  }
+
+  .auth-panel {
+    border-color: #e3e5ee;
+    border-radius: 1.25rem;
+    box-shadow:
+      0 24px 70px -38px rgb(11 16 32 / 32%),
+      0 1px 2px rgb(11 16 32 / 4%);
+  }
+
+  .learning-constellation {
+    position: relative;
+    display: grid;
+    width: min(100%, 22rem);
+    aspect-ratio: 1.15;
+    place-items: center;
+    isolation: isolate;
+  }
+
+  .learning-constellation::before,
+  .learning-constellation::after {
+    position: absolute;
+    border: 1px solid rgb(170 160 228 / 38%);
+    border-radius: 50%;
+    content: "";
+  }
+
+  .learning-constellation::before {
+    width: 82%;
+    height: 66%;
+    transform: rotate(-17deg);
+  }
+
+  .learning-constellation::after {
+    width: 66%;
+    height: 88%;
+    transform: rotate(32deg);
+  }
+
+  .constellation-book {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    width: 7rem;
+    height: 6rem;
+    place-items: center;
+    border: 1px solid rgb(214 205 255 / 54%);
+    border-radius: 1.25rem 1.25rem 1.6rem 1.6rem;
+    background: linear-gradient(145deg, #292448, #161c39 74%);
+    box-shadow:
+      0 24px 45px -17px rgb(0 0 0 / 60%),
+      inset 0 1px rgb(255 255 255 / 17%);
+    color: #ded8ff;
+    transform: rotate(-7deg);
+  }
+
+  .constellation-book::before {
+    position: absolute;
+    right: 50%;
+    bottom: 0.6rem;
+    width: 1px;
+    height: 3.8rem;
+    background: rgb(222 216 255 / 25%);
+    content: "";
+  }
+
+  .constellation-cap {
+    position: absolute;
+    z-index: 2;
+    top: 10%;
+    right: 15%;
+    display: grid;
+    width: 3rem;
+    height: 3rem;
+    place-items: center;
+    border: 1px solid rgb(255 255 255 / 18%);
+    border-radius: 0.9rem;
+    background: #7257e8;
+    box-shadow: 0 14px 28px -12px rgb(114 87 232 / 70%);
+    color: white;
+    transform: rotate(9deg);
+  }
+
+  .constellation-dot {
+    position: absolute;
+    z-index: 2;
+    width: 0.55rem;
+    height: 0.55rem;
+    border: 2px solid #d5ccff;
+    border-radius: 50%;
+    background: #7257e8;
+    box-shadow: 0 0 0 5px rgb(114 87 232 / 13%);
+  }
+
+  .constellation-dot--one {
+    top: 22%;
+    left: 18%;
+  }
+
+  .constellation-dot--two {
+    right: 12%;
+    bottom: 23%;
+    width: 0.42rem;
+    height: 0.42rem;
+  }
+
+  .constellation-dot--three {
+    bottom: 17%;
+    left: 24%;
+    width: 0.38rem;
+    height: 0.38rem;
+  }
+
+  .constellation-dot--four {
+    top: 20%;
+    right: 31%;
+    width: 0.32rem;
+    height: 0.32rem;
+    background: #e5b96f;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

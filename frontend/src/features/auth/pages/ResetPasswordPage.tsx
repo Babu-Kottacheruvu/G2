@@ -77,8 +77,8 @@ export function ResetPasswordPage() {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-100 to-slate-50 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+    <main className="auth-scene flex min-h-screen items-center justify-center p-4 sm:p-6">
+      <div className="auth-panel w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
         <div className="mb-6 flex items-center gap-3">
           <div className="rounded-xl bg-brand-600 p-2.5 text-white">
             <KeyRound className="h-6 w-6" aria-hidden="true" />

@@ -12,7 +12,8 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui';
+import { ErrorState, LoadingState } from '@/components/ui';
+import { LearningConstellation } from '@/components/brand/LearningConstellation';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { paths } from '@/routes/paths';
 import { studentLearningService } from '../api/studentLearningService';
@@ -126,10 +127,25 @@ export function StudentDashboardPage() {
       </section>
 
       {!hasLearningHistory && (
-        <EmptyState
-          title="Your learning record starts with your first class"
-          description="Open today's class or your next scheduled topic. Completed classes and graded assessments will appear here automatically."
-        />
+        <section className="grid overflow-hidden border border-violet-200/80 bg-[linear-gradient(112deg,#fff_10%,#f4f1ff_100%)] sm:grid-cols-[minmax(0,1fr)_13rem]">
+          <div className="flex flex-col justify-center p-5 sm:p-7">
+            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-violet-800">
+              Your next chapter
+            </p>
+            <h2 className="mt-2 text-lg font-semibold tracking-tight text-slate-950">
+              Your learning record starts with your first class
+            </h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+              Open today’s class or your next scheduled topic. Completed classes and graded
+              assessments will appear here automatically.
+            </p>
+          </div>
+          <div className="hidden items-center justify-center border-l border-violet-100 bg-white/40 sm:flex">
+            <div className="scale-[0.78]">
+              <LearningConstellation />
+            </div>
+          </div>
+        </section>
       )}
 
       <section className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)]">

@@ -21,8 +21,8 @@ export default defineConfig(({ mode }) => {
           name: 'Group2 Academy AI',
           short_name: 'G2 Academy',
           description: 'AI-powered APPSC Group 2 preparation platform',
-          theme_color: '#0f172a',
-          background_color: '#ffffff',
+          theme_color: '#0b1020',
+          background_color: '#f7f8fc',
           display: 'standalone',
           start_url: '/',
           icons: [
