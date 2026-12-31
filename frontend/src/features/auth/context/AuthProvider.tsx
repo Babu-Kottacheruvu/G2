@@ -1,12 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { isSupabaseConfigured } from '@/lib/env';
 import { useAuthStore } from '@/stores/authStore';
 import { authService } from '@/features/auth/api/authService';
-import { supabaseAuth } from '@/features/auth/api/supabaseAuth';
 import { AuthContext } from '@/features/auth/hooks/useAuthContext';
 import { normalizeError } from '@/utils/errors';
 import { offlineStore } from '@/pwa/offlineStore';
+
+function tokenSubject(token: string): string | null {
+  try {
+    const encoded = token.split('.')[1];
+    if (!encoded) return null;
+    const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(normalized)) as { sub?: unknown; exp?: unknown };
+    if (typeof payload.sub !== 'string' || typeof payload.exp !== 'number') return null;
+    if (payload.exp * 1000 <= Date.now()) return null;
+    return payload.sub;
+  } catch {
+    return null;
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -17,25 +29,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isReady, setIsReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const previousUserId = useRef<string | null>(null);
-  const supabaseUserId = useRef<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
+    const token = window.sessionStorage.getItem('g2aa.access_token');
 
-    async function syncUser(accessToken: string | null, authUserId: string | null = null) {
+    async function syncUser(accessToken: string | null) {
       if (!accessToken) {
         clearSession();
         previousUserId.current = null;
-        supabaseUserId.current = null;
         queryClient.clear();
         return;
       }
-      supabaseUserId.current = authUserId;
+
       setSession(accessToken);
       try {
         const user = await authService.getCurrentUser();
         if (!mounted) return;
-        if (previousUserId.current && previousUserId.current !== user.id) {
+        if (previousUserId.current && previousUserId.current !== String(user.id)) {
           queryClient.clear();
         }
         previousUserId.current = String(user.id);
@@ -53,13 +64,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         if (!mounted) return;
         const normalized = normalizeError(err);
-        if (normalized.status === null && authUserId) {
+        const subject = tokenSubject(accessToken);
+        if (normalized.status === null && subject) {
           try {
-            const cachedUser = await offlineStore.getUserSnapshot(authUserId);
+            const cachedUser = await offlineStore.getUserSnapshot(subject);
             if (cachedUser?.is_active) {
-              if (previousUserId.current && previousUserId.current !== String(cachedUser.id)) {
-                queryClient.clear();
-              }
               previousUserId.current = String(cachedUser.id);
               setUser(cachedUser);
               setAuthError(null);
@@ -77,76 +86,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearSession();
         previousUserId.current = null;
         queryClient.clear();
-        // A disabled or revoked account must not keep restoring from Supabase storage.
-        if (normalized.status === 403) {
-          queueMicrotask(() => {
-            void supabaseAuth.signOut().catch(() => undefined);
-          });
-        }
       }
     }
 
-    async function init() {
-      if (!isSupabaseConfigured) {
-        if (mounted) {
-          clearSession();
-          setInitialized(true);
-          setIsReady(true);
-        }
-        return undefined;
-      }
-
-      try {
-        const session = await supabaseAuth.getSession();
-        await syncUser(session?.access_token ?? null, session?.user.id ?? null);
-      } catch (err) {
-        if (!mounted) return undefined;
-        setAuthError(normalizeError(err).message);
-        clearSession();
-      } finally {
-        if (mounted) {
-          setInitialized(true);
-          setIsReady(true);
-        }
-      }
-
-      const { data } = supabaseAuth.onAuthStateChange(async (_event, session) => {
-        await syncUser(session?.access_token ?? null, session?.user.id ?? null);
-      });
-      const reconnect = () => {
-        const accessToken = useAuthStore.getState().accessToken;
-        if (accessToken && supabaseUserId.current) {
-          void syncUser(accessToken, supabaseUserId.current);
-        }
-      };
-      window.addEventListener('online', reconnect);
-
-      return () => {
-        window.removeEventListener('online', reconnect);
-        data.subscription.unsubscribe();
-      };
-    }
-
-    let cancelled = false;
-    let unsubscribe: (() => void) | undefined;
-    void init().then((cleanup) => {
-      if (cancelled) {
-        cleanup?.();
-      } else {
-        unsubscribe = cleanup;
+    void syncUser(token).finally(() => {
+      if (mounted) {
+        setInitialized(true);
+        setIsReady(true);
       }
     });
+
+    const reconnect = () => {
+      const currentToken = useAuthStore.getState().accessToken;
+      if (currentToken) void syncUser(currentToken);
+    };
+    window.addEventListener('online', reconnect);
+
     return () => {
-      cancelled = true;
       mounted = false;
-      unsubscribe?.();
+      window.removeEventListener('online', reconnect);
     };
   }, [clearSession, queryClient, setInitialized, setSession, setUser]);
 
-  const value = useMemo(
-    () => ({ isConfigured: isSupabaseConfigured, isReady, authError }),
-    [isReady, authError],
-  );
+  const value = useMemo(() => ({ isConfigured: true, isReady, authError }), [isReady, authError]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

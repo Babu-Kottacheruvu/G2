@@ -34,7 +34,7 @@ class User(db.Model):  # type: ignore[name-defined, misc]
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    supabase_uid: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    identity_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     full_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="student")
@@ -47,7 +47,7 @@ class User(db.Model):  # type: ignore[name-defined, misc]
         role = cast(str, self.role)
         return UserIdentity(
             id=cast(int, self.id),
-            supabase_uid=cast(str, self.supabase_uid),
+            identity_id=cast(str, self.identity_id),
             email=cast(str, self.email),
             full_name=cast(str | None, self.full_name),
             role=role,
@@ -65,7 +65,7 @@ class UserIdentity:
     """Resolved identity from trusted DB records (SQLite dev or canonical profiles)."""
 
     id: int | str
-    supabase_uid: str
+    identity_id: str
     email: str
     full_name: str | None
     role: str
@@ -76,7 +76,7 @@ class UserIdentity:
     def to_dict(self) -> dict[str, object]:
         return {
             "id": self.id,
-            "supabase_uid": self.supabase_uid,
+            "identity_id": self.identity_id,
             "email": self.email,
             "full_name": self.full_name,
             "role": self.role,

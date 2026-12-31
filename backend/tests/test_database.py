@@ -496,7 +496,6 @@ def test_sqlalchemy_models_register_on_postgresql_app() -> None:
     settings = Settings(
         flask_env="testing",
         secret_key="test-secret-key",
-        supabase_jwt_secret="test-supabase-jwt-secret",
         database_url=DSN,
         log_format="console",
     )
@@ -519,7 +518,6 @@ def test_auth_service_loads_role_from_trusted_profiles() -> None:
     settings = Settings(
         flask_env="testing",
         secret_key="test-secret-key",
-        supabase_jwt_secret="test-supabase-jwt-secret",
         database_url=DSN,
         log_format="console",
     )
@@ -539,5 +537,30 @@ def test_auth_service_loads_role_from_trusted_profiles() -> None:
             }
             identity = user_service.get_or_create_from_claims(claims)
             assert identity.role == expected_role
-            assert identity.supabase_uid == uid
+            assert identity.identity_id == uid
         db.session.remove()
+
+
+def test_application_auth_tables_are_private_and_profiles_are_provider_neutral(
+    conn: psycopg.Connection[Any],
+) -> None:
+    for table in ("auth_accounts", "auth_action_tokens", "auth_sessions"):
+        assert scalar(
+            conn,
+            "SELECT relrowsecurity FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'public' AND c.relname = %s",
+            (table,),
+        ) is True
+        assert scalar(
+            conn,
+            "SELECT has_table_privilege('authenticated', %s, 'SELECT')",
+            (f"public.{table}",),
+        ) is False
+
+    assert scalar(
+        conn,
+        "SELECT count(*) FROM pg_constraint "
+        "WHERE conrelid = 'public.profiles'::regclass "
+        "AND confrelid = to_regclass('auth.users')",
+    ) == 0

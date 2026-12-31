@@ -2,10 +2,9 @@ import { MailCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
-import { isSupabaseConfigured } from '@/lib/env';
 import { paths } from '@/routes/paths';
 import { normalizeError } from '@/utils/errors';
-import { supabaseAuth } from '../api/supabaseAuth';
+import { authService } from '../api/authService';
 
 export function VerifyEmailPage() {
   useDocumentTitle('Verify email');
@@ -16,48 +15,20 @@ export function VerifyEmailPage() {
   const [resending, setResending] = useState(false);
 
   useEffect(() => {
-    const code = params.get('code');
-    const tokenHash = params.get('token_hash');
-    const type = params.get('type');
-
     async function verify() {
-      if (!isSupabaseConfigured) return;
-      // Supabase PKCE flow returns ?code=
-      if (code) {
-        setStatus('verifying');
-        try {
-          await supabaseAuth.exchangeCodeForSession(code);
-          const url = new URL(window.location.href);
-          url.searchParams.delete('code');
-          window.history.replaceState({}, document.title, url.toString());
-          setStatus('verified');
-          setMessage('Your email has been verified. You can continue to your dashboard.');
-        } catch (err) {
-          setStatus('error');
-          setMessage(normalizeError(err).message);
-        }
-        return;
-      }
-      // OTP/token_hash link formats return ?token_hash=...&type=email|email_change|signup
-      if (tokenHash && (type === 'email' || type === 'email_change' || type === 'signup')) {
-        setStatus('verifying');
-        try {
-          await supabaseAuth.verifyOtp(tokenHash, type);
-          const url = new URL(window.location.href);
-          url.searchParams.delete('token_hash');
-          url.searchParams.delete('type');
-          window.history.replaceState({}, document.title, url.toString());
-          setStatus('verified');
-          setMessage('Your email has been verified. You can continue to your dashboard.');
-        } catch (err) {
-          setStatus('error');
-          setMessage(normalizeError(err).message);
-        }
-        return;
-      }
-      if (tokenHash || type) {
+      const token = params.get('token');
+      if (!token) return;
+      setStatus('verifying');
+      try {
+        await authService.verifyEmail(token);
+        const url = new URL(window.location.href);
+        url.searchParams.delete('token');
+        window.history.replaceState({}, document.title, url.toString());
+        setStatus('verified');
+        setMessage('Your email has been verified. You can sign in.');
+      } catch (err) {
         setStatus('error');
-        setMessage('This verification link format is not supported. Please request a new verification email.');
+        setMessage(normalizeError(err).message);
       }
     }
     void verify();
@@ -68,7 +39,7 @@ export function VerifyEmailPage() {
     setResending(true);
     setMessage(null);
     try {
-      await supabaseAuth.resendVerification(email);
+      await authService.resendVerification(email);
       setMessage('Verification email resent. Please check your inbox.');
     } catch (err) {
       setMessage(normalizeError(err).message);
@@ -101,9 +72,15 @@ export function VerifyEmailPage() {
                 ? 'Verifying your email link...'
                 : 'We sent a verification link to your email address. Open the link to continue.'}
             </p>
-            {email ? <p className="text-slate-500">Email: <span className="font-medium text-slate-700">{email}</span></p> : null}
+            {email ? (
+              <p className="text-slate-500">
+                Email: <span className="font-medium text-slate-700">{email}</span>
+              </p>
+            ) : null}
             {message ? (
-              <div className={`rounded-lg border px-3 py-2 ${status === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+              <div
+                className={`rounded-lg border px-3 py-2 ${status === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-slate-200 bg-slate-50 text-slate-700'}`}
+              >
                 {message}
               </div>
             ) : null}
@@ -111,7 +88,7 @@ export function VerifyEmailPage() {
               <button
                 type="button"
                 onClick={() => void resend()}
-                disabled={resending || !isSupabaseConfigured}
+                disabled={resending}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
               >
                 {resending ? 'Resending...' : 'Resend verification email'}

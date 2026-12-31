@@ -4,10 +4,9 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
-import { isSupabaseConfigured } from '@/lib/env';
 import { paths } from '@/routes/paths';
 import { normalizeError } from '@/utils/errors';
-import { supabaseAuth } from '../api/supabaseAuth';
+import { authService } from '../api/authService';
 import { forgotPasswordSchema, type ForgotPasswordFormValues } from '../schemas/authSchemas';
 
 export function ForgotPasswordPage() {
@@ -26,7 +25,7 @@ export function ForgotPasswordPage() {
   const onSubmit = async (values: ForgotPasswordFormValues): Promise<void> => {
     setFormError(null);
     try {
-      await supabaseAuth.requestPasswordReset(values.email.trim());
+      await authService.requestPasswordReset(values.email.trim());
       setSentTo(values.email.trim());
     } catch (err) {
       setFormError(normalizeError(err).message);
@@ -65,16 +64,21 @@ export function ForgotPasswordPage() {
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
                 aria-invalid={Boolean(errors.email)}
               />
-              {errors.email ? <p className="mt-1 text-xs text-red-600">{errors.email.message}</p> : null}
+              {errors.email ? (
+                <p className="mt-1 text-xs text-red-600">{errors.email.message}</p>
+              ) : null}
             </div>
             {formError ? (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+              <div
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                role="alert"
+              >
                 {formError}
               </div>
             ) : null}
             <button
               type="submit"
-              disabled={isSubmitting || !isSupabaseConfigured}
+              disabled={isSubmitting}
               className="w-full rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSubmitting ? 'Sending...' : 'Send reset link'}

@@ -8,7 +8,7 @@ been verified. Do not treat this report as a production deployment approval.
 
 | Area | Evidence in this checkout | Status / remaining verification |
 |---|---|---|
-| Supabase authentication and RBAC | `tests/test_auth.py` covers JWT validation, trusted roles, disabled users, permissions, and throttling | Local tests pass; live JWKS/JWT key rotation and project configuration not exercised |
+| Google/password authentication and RBAC | `tests/test_auth.py` covers application-token verification, Google identity linking and nonce replay rejection, email verification, password recovery with session revocation, trusted roles, and throttling | Local tests pass; live Google client and SMTP delivery are not configured or exercised |
 | Notification upload and syllabus extraction | `tests/test_official_syllabus.py` covers upload validation, private-storage abstraction, OCR fallback, citations, revision and approval | Unit/service tests pass; live private bucket policy and OCR host setup unverified |
 | Syllabus versioning and teacher/schedule rules | `tests/test_official_syllabus.py`, `tests/test_scheduling.py` | Unit tests pass; PostgreSQL exclusion/RLS integration skipped |
 | Lessons, bilingual validation, approval, classroom and quiz unlock | `tests/test_lessons.py` | Local tests pass with test doubles; live Groq behavior unverified |
@@ -25,6 +25,7 @@ been verified. Do not treat this report as a production deployment approval.
 | # | Severity | File | Lines | Vulnerability | Confidence |
 |---|----------|------|-------|---------------|------------|
 | 1 | 🟡 MEDIUM | [016_doubt_assistant_current_affairs.sql](../backend/db/migrations/016_doubt_assistant_current_affairs.sql), [routes.py](../backend/app/modules/current_affairs/routes.py), [service.py](../backend/app/modules/current_affairs/service.py) | 75–96; 229–232; 416–445 | Authenticated students could query answer-bearing MCQ rows directly; an empty submission returned every answer. Fixed in source by requiring a complete non-empty quiz submission and adding migration 017 to revoke direct client-role table access. | 10/10 |
+| 2 | 🟡 MEDIUM | [service.py](../backend/app/modules/auth/service.py) | 105–141; 180–196 | A verified Google ID token could be replayed to create additional sessions, and a password reset did not invalidate already-issued sessions. Added one-use, five-minute nonce challenges and reset-time session revocation; regressions cover token replay and old-session rejection. | 9/10 |
 
 **Deployment caveat:** until migration 017 is applied to each target database, direct database
 access remains possible under the old grants. The migration is additive and does not rewrite
@@ -36,7 +37,8 @@ Issue record:
 | ID | Affected module | Severity | Reproduction / root cause | Fix and regression test | State |
 |---|---|---|---|---|---|
 | SEC-CA-001 | Current-affairs quiz | MEDIUM | As a student, query `current_affair_mcqs` directly or POST `{ "answers": {} }` to `/api/v1/current-affairs/{id}/quiz`; the table had authenticated SELECT and grading iterated all questions regardless of submitted answers. | Migration 017 revokes client table access; service rejects empty/incomplete submissions. `test_current_affairs_requires_verified_source_and_preserves_versions` asserts empty submission rejection and full grading. | Source fixed; database fix pending migration application and RLS verification. |
-| OPS-PG-001 | PostgreSQL/RLS integration | HIGH launch blocker | Run the DB tests without `TEST_DATABASE_URL`; 21 cases skip because no isolated PostgreSQL target is configured. | No code fix can substitute for an isolated database. Provision staging/test PostgreSQL, apply migrations, then run `pytest`. | Open; no production DB was contacted. |
+| SEC-AUTH-001 | Google/password authentication | MEDIUM | Replay a previously accepted Google ID token at `/api/v1/auth/google`; tokens were signature-checked but not bound to a one-time sign-in challenge. Password reset also left existing sessions active until expiry. | Added short-lived one-use nonce challenges persisted as digests, and password reset now revokes all active sessions. `test_google_login_links_verified_google_account_and_keeps_database_role` rejects replay; `test_email_auth_verification_password_reset_and_session_revocation` rejects the old session. | Fixed in source and local regression tests; production database migration and live Google verification pending. |
+| OPS-PG-001 | PostgreSQL/RLS integration | HIGH launch blocker | Run the DB tests without `TEST_DATABASE_URL`; 22 cases skip because no isolated PostgreSQL target is configured. | No code fix can substitute for an isolated database. Provision staging/test PostgreSQL, apply migrations, then run `pytest`. | Open; no production DB was contacted. |
 | FEAT-PUSH-001 | Notifications | MEDIUM | Search for push subscription, preference, and delivery APIs/services; none are present. | Not implemented; add backend subscription/delivery and student preference flows plus provider-backed tests before promising push reminders. | Open. |
 | QA-E2E-001 | Student/teacher/admin workflows | HIGH launch blocker | No project Playwright suite/config exists; the attempted local browser smoke failed before page creation because Chromium crashed. | Configure isolated test identities/data and browser CI, then verify full role workflows, PWA offline/update, and quiz flows. | Open. |
 
@@ -47,7 +49,7 @@ Security-review gaps that require environment access:
 
 - Confirm the notification bucket is private and its storage policies deny public reads.
 - Verify HTTPS, HSTS/security headers at the hosting edge, production CORS allowlist, and live
-  Supabase JWT/JWKS issuer/audience/rotation configuration.
+  Google client audience/origins, SMTP delivery, and application signing-key rotation.
 - Verify production logs contain no tokens, answer keys, private student data, or signed URLs.
 - Confirm service-role credentials exist only in backend secret storage.
 
@@ -55,13 +57,14 @@ Security-review gaps that require environment access:
 
 | Command | Result |
 |---|---|
-| `cd backend; python -m pytest -q` | 65 passed, 21 skipped; PostgreSQL/RLS tests skipped because `TEST_DATABASE_URL` was not configured |
-| `cd backend; ruff check app/modules/current_affairs/service.py tests/test_doubt_current_affairs.py` | Passed after the answer-key fix |
-| `cd backend; python -m compileall -q app` | Passed |
-| `cd backend; python -m pytest -q tests/test_doubt_current_affairs.py` | 4 passed after the answer-key fix |
-| `cd frontend; npm test` | 42 passed (15 files), including the current-affairs all-answers-before-submit regression |
+| `cd backend; python -m pytest -q` | 68 passed, 22 skipped; PostgreSQL/RLS tests skipped because `TEST_DATABASE_URL` was not configured |
+| `cd backend; python -m ruff check app/modules/auth app/modules/users/service.py tests/test_auth.py` | Passed |
+| `cd backend; python -m flask --app run db upgrade` with isolated SQLite | Passed through revision `9e82b06d4d11`; verified all four local auth tables, then removed the temporary DB |
+| `cd frontend; npm test -- --run` | 43 passed (16 files) |
 | `cd frontend; npm run typecheck` | Passed |
-| `cd frontend; npm run build` | Passed; Vite reports a minified JavaScript chunk above 500 kB |
+| `cd frontend; npm run build` | Passed; main minified JS chunk is 538.46 kB and charts chunk is 407.45 kB |
+| `cd frontend; npx eslint` on changed auth files | Passed |
+| `git diff --check` | Passed |
 | `cd frontend; npm run lint` | Fails with 76 errors and 1 warning in the repository-wide lint run; changed current-affairs and doubt-assistant directories pass targeted ESLint |
 | Playwright smoke/E2E | Not passed: Chromium target crashed before creating a page; no authenticated test data or Playwright project suite is configured |
 
@@ -70,7 +73,7 @@ model download, push delivery, or concurrent-load test was made.
 
 ## Performance and availability
 
-- The latest frontend production build emitted a 752.26 kB main JavaScript chunk and a 407.45 kB
+- The latest frontend production build emitted a 538.46 kB main JavaScript chunk and a 407.45 kB
   charts chunk (minified, before gzip). Route-level lazy loading and browser performance measurements
   remain outstanding.
 - No database explain plans, representative large-syllabus/question-bank benchmark, concurrent quiz
@@ -103,12 +106,12 @@ model download, push delivery, or concurrent-load test was made.
 
 ## Known limitations and launch blockers
 
-- 21 PostgreSQL/RLS integration cases were skipped without `TEST_DATABASE_URL`; migration 017 has not
-  been executed against PostgreSQL.
+- 22 PostgreSQL/RLS integration cases were skipped without `TEST_DATABASE_URL`; migrations 017 and
+  018 have not been executed against PostgreSQL.
 - End-to-end student, teacher and admin flows, PWA install/update/offline behavior, and mobile
   usability are not verified.
 - Push notification subscriptions, preferences, and delivery are not implemented.
-- Live Supabase Storage, JWKS, Groq, FastEmbed/pgvector, deployment secrets, monitoring, and backup
+- Live Google OAuth, SMTP, Supabase Storage, Groq, FastEmbed/pgvector, deployment secrets, monitoring, and backup
   restoration remain unverified.
 - No measured concurrency or latency targets, production load report, or completed route
   code-splitting work exists.

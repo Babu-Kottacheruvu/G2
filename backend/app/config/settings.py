@@ -34,10 +34,15 @@ class Settings(BaseSettings):
     database_url: str | None = None
 
     supabase_url: str | None = None
-    supabase_anon_key: str | None = None
     supabase_service_role_key: str | None = None
-    supabase_jwt_secret: str | None = None
-    supabase_jwt_audience: str = "authenticated"
+    google_client_id: str | None = None
+    frontend_base_url: str = "http://localhost:5173"
+    email_smtp_host: str | None = None
+    email_smtp_port: int = 587
+    email_smtp_username: str | None = None
+    email_smtp_password: str | None = None
+    email_from_address: str | None = None
+    email_use_tls: bool = True
     auth_rate_limit: str = "30 per minute"
 
     groq_api_key: str | None = None
@@ -87,8 +92,19 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must be set explicitly in production")
         if self.flask_env == "production" and not self.database_url:
             raise ValueError("DATABASE_URL must be set in production")
-        if self.flask_env == "production" and not (self.supabase_url or self.supabase_jwt_secret):
-            raise ValueError("SUPABASE_URL (JWKS) or SUPABASE_JWT_SECRET must be set in production")
+        if self.flask_env == "production" and not self.google_client_id:
+            raise ValueError("GOOGLE_CLIENT_ID must be set in production")
+        if self.flask_env == "production" and not all(
+            (
+                self.email_smtp_host,
+                self.email_smtp_username,
+                self.email_smtp_password,
+                self.email_from_address,
+            )
+        ):
+            raise ValueError(
+                "SMTP settings must be configured for email account verification and recovery"
+            )
         if self.flask_env == "production" and not (
             self.supabase_url and self.supabase_service_role_key
         ):

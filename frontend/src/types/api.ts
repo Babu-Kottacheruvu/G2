@@ -16,14 +16,11 @@ export interface ApiSuccessBody<T> {
 export type UserRole = 'student' | 'teacher' | 'admin';
 
 export type PermissionKey =
-  | 'can_approve_content'
-  | 'can_publish_content'
-  | 'can_manage_users'
-  | 'can_manage_syllabus';
+  'can_approve_content' | 'can_publish_content' | 'can_manage_users' | 'can_manage_syllabus';
 
 export interface User {
   id: string | number;
-  supabase_uid: string;
+  identity_id: string;
   email: string;
   full_name: string | null;
   role: UserRole;

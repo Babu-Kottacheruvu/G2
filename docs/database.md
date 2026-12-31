@@ -10,7 +10,6 @@ Mermaid source: [`docs/erd.mmd`](./erd.mmd).
 
 ```mermaid
 erDiagram
-    AUTH_USERS ||--o| PROFILES : "auth.users.id = profiles.id"
     ROLES ||--o{ PROFILES : "role_id"
     PROFILES ||--o{ NOTIFICATIONS : "recipient_id"
     NOTIFICATIONS ||--o{ NOTIFICATION_SYLLABUS_VERSIONS : "notification_id"
@@ -48,11 +47,11 @@ erDiagram
     PROFILES ||--o{ AUDIT_LOGS : "actor_id"
 ```
 
-## Table Inventory (31 required + 1 join table)
+## Table Inventory (31 feature tables + 1 join table; authentication tables are separate)
 
 | # | Table | Purpose | Soft delete |
 | --- | --- | --- | --- |
-| 1 | `profiles` | 1:1 with `auth.users`; role, language, contact details | Yes |
+| 1 | `profiles` | Application identity profile; role, language, contact details | Yes |
 | 2 | `roles` | `student` / `teacher` / `admin` + permission flags | No |
 | 3 | `notifications` | Per-recipient announcements | No |
 | + | `notification_syllabus_versions` | M:N notification → syllabus versions | No |
@@ -87,6 +86,13 @@ erDiagram
 
 All tables use UUID primary keys (`gen_random_uuid()`) and `timestamptz` `created_at` /
 `updated_at` maintained by `public.set_updated_at()`.
+
+Migration 018 adds four backend-private authentication tables: `auth_accounts` stores password hashes
+and Google subject links; `auth_action_tokens` stores only digests of single-use verification/recovery
+tokens; `auth_sessions` records expiring and revocable application sessions; and
+`auth_login_challenges` stores single-use, short-lived Google sign-in nonce digests. Their identity IDs map to
+`profiles.id` on PostgreSQL or the local `users.identity_id` fallback. They deliberately have no grants
+for `anon` or `authenticated`.
 
 ## Key Database Guarantees
 
@@ -129,9 +135,11 @@ entities, and `SET NULL` for optional teacher references.
 
 ## Row Level Security & Column Protection
 
-RLS is enabled on **every** managed table. Helpers are `SECURITY DEFINER` (owned by the
-migration admin) to prevent recursive policy evaluation on `profiles`; they derive identity
-from Supabase's `auth.uid()` and the server-controlled `profiles.role_id → roles` row.
+RLS is enabled on **every** managed feature table. Existing policies remain for any explicitly
+authorized Supabase database clients and derive identity from Supabase's `auth.uid()` and the
+server-controlled `profiles.role_id → roles` row. The application frontend no longer uses Supabase
+Auth or connects directly to the database; its requests are authorized by Flask's application-issued
+JWT and trusted role/profile lookup. Keep all database and service-role credentials backend-only.
 
 | Role | Access |
 | --- | --- |
@@ -154,9 +162,12 @@ from Supabase's `auth.uid()` and the server-controlled `profiles.role_id → rol
   (migration 017); students receive answer-free questions through the API and grading feedback
   only after a complete practice-quiz submission.
 
-Flask verifies Supabase-issued HS256 access tokens (`SUPABASE_JWT_SECRET`, `aud=authenticated`)
-via `app/common/security.py`. There is **no second password store**; `profiles.id` is a FK to
-`auth.users.id`, and `handle_new_user()` creates a student profile on Supabase signup.
+Flask verifies Google ID tokens via Google's JWKS and a database-backed one-time nonce, then issues its own 12-hour HS256 app sessions using
+`SECRET_KEY`; session IDs are checked against `auth_sessions` and revoked on logout. Email/password
+hashes are stored only in `auth_accounts`. Migration 018 removes the old `profiles.id → auth.users.id`
+foreign key and Supabase signup trigger without deleting existing profile rows. Existing users can link
+with a verified Google email or use email recovery to set a new password; old Supabase password hashes
+are not exportable and are not migrated.
 `SUPABASE_SERVICE_ROLE_KEY` must never appear in `frontend/`.
 
 ## Migrations & Seed Data
@@ -204,6 +215,9 @@ Migration order:
     bilingual current-affairs sources, MCQs, editorial versions, and RLS.
 17. `017_current_affairs_quiz_answer_isolation.sql` — removes direct client-role access to
     answer-bearing current-affairs MCQ rows.
+18. `018_google_and_password_auth.sql` — detaches profile identity from `auth.users`, removes its signup
+    trigger, and creates backend-only account, one-time email-action, revocable-session, and Google
+    login-challenge tables.
 
 Migration 009 adds the versioned official-notification workflow. Create the configured Supabase
 Storage bucket (default `official-notifications`) as **private** before uploading documents; the

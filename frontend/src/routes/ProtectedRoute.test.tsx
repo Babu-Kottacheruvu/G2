@@ -15,7 +15,7 @@ vi.mock('@/features/auth/api/authService', () => ({
 
 const mockUser: User = {
   id: 1,
-  supabase_uid: 'uid-1',
+  identity_id: 'uid-1',
   email: 'student@example.com',
   full_name: null,
   role: 'student',

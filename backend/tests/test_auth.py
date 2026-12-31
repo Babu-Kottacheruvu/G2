@@ -3,27 +3,48 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from urllib.parse import parse_qs, urlparse
 
 import jwt
+import pytest
 from flask import Flask
 from flask.testing import FlaskClient
 
 from app.extensions.database import db
+from app.modules.auth.models import AuthAccount, AuthSession
 from app.modules.users.models import User
 
 
 def _token(app: Flask, **overrides: object) -> str:
     now = datetime.now(UTC)
+    session_id = f"session-{overrides.get('sub', 'test-user-001')}"
     payload: dict[str, object] = {
         "sub": "test-user-001",
+        "jti": session_id,
         "email": "student@example.com",
-        "aud": "authenticated",
+        "aud": "group2-web",
+        "iss": "group2-academy",
         "iat": now,
         "exp": now + timedelta(minutes=15),
         "user_metadata": {"full_name": "Test Student"},
     }
     payload.update(overrides)
-    return jwt.encode(payload, app.config["SETTINGS"].supabase_jwt_secret, algorithm="HS256")
+    token = jwt.encode(payload, app.config["SETTINGS"].secret_key, algorithm="HS256")
+    expires_at = payload["exp"]
+    if isinstance(expires_at, datetime) and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    with app.app_context():
+        db.session.add(
+            AuthSession(
+                session_id=str(session_id),
+                identity_id=str(payload["sub"]),
+                expires_at=expires_at,
+                created_at=now,
+            )
+        )
+        db.session.commit()
+    return token
 
 
 def _auth_headers(app: Flask, **overrides: object) -> dict[str, str]:
@@ -87,7 +108,7 @@ def test_disabled_user_is_forbidden(app: Flask, client: FlaskClient) -> None:
     first = client.get("/api/v1/auth/me", headers=headers)
     assert first.status_code == 200
 
-    user = db.session.query(User).filter_by(supabase_uid="disabled-1").one()
+    user = db.session.query(User).filter_by(identity_id="disabled-1").one()
     user.is_active = False
     db.session.commit()
 
@@ -105,7 +126,7 @@ def test_admin_route_requires_admin_role(app: Flask, client: FlaskClient) -> Non
     # create as student first, then promote in trusted DB (simulates admin-managed role assignment)
     created = client.get("/api/v1/auth/me", headers=admin_headers)
     assert created.status_code == 200
-    user = db.session.query(User).filter_by(supabase_uid="admin-1").one()
+    user = db.session.query(User).filter_by(identity_id="admin-1").one()
     user.role = "admin"
     db.session.commit()
 
@@ -139,14 +160,15 @@ def test_token_validation_rejects_wrong_audience_secret_and_subject(
         payload: dict[str, object] = {
             "sub": "validation-user",
             "email": "validate@example.com",
-            "aud": "authenticated",
+            "aud": "group2-web",
+            "iss": "group2-academy",
             "iat": now,
             "exp": now + timedelta(minutes=15),
         }
         payload.update(claim_overrides)
         token = jwt.encode(
             payload,
-            signing_secret or app.config["SETTINGS"].supabase_jwt_secret,
+            signing_secret or app.config["SETTINGS"].secret_key,
             algorithm="HS256",
         )
         response = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
@@ -161,7 +183,7 @@ def test_permissions_reflect_trusted_role_records(app: Flask, client: FlaskClien
 
     admin_headers = _auth_headers(app, sub="perm-admin", email="perm-admin@example.com")
     assert client.get("/api/v1/auth/me", headers=admin_headers).status_code == 200
-    admin = db.session.query(User).filter_by(supabase_uid="perm-admin").one()
+    admin = db.session.query(User).filter_by(identity_id="perm-admin").one()
     admin.role = "admin"
     db.session.commit()
 
@@ -175,7 +197,7 @@ def test_existing_trusted_role_is_preserved_when_linking_by_email(
     app: Flask, client: FlaskClient
 ) -> None:
     user = User(
-        supabase_uid="preprovisioned-teacher",
+        identity_id="preprovisioned-teacher",
         email="faculty@example.com",
         role="teacher",
     )
@@ -185,7 +207,7 @@ def test_existing_trusted_role_is_preserved_when_linking_by_email(
     # Token claims student but the trusted DB record is a teacher.
     headers = _auth_headers(
         app,
-        sub="new-supabase-uid",
+        sub="new-google-identity",
         email="faculty@example.com",
         app_metadata={"role": "student"},
     )
@@ -196,8 +218,157 @@ def test_existing_trusted_role_is_preserved_when_linking_by_email(
 
 def test_auth_rate_limit_returns_429(app: Flask, client: FlaskClient) -> None:
     headers = _auth_headers(app, sub="rate-user", email="rate@example.com")
-    statuses = [
-        client.get("/api/v1/auth/me", headers=headers).status_code for _ in range(62)
-    ]
+    statuses = [client.get("/api/v1/auth/me", headers=headers).status_code for _ in range(62)]
     assert statuses[:60] == [200] * 60
     assert 429 in statuses[60:]
+
+
+def test_email_auth_verification_password_reset_and_session_revocation(
+    app: Flask,
+    client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = app.config["SETTINGS"]
+    settings.email_smtp_host = "smtp.example.test"
+    settings.email_smtp_username = "sender"
+    settings.email_smtp_password = "smtp-secret"
+    settings.email_from_address = "academy@example.test"
+    messages: list[EmailMessage] = []
+
+    class FakeSMTP:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> FakeSMTP:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def starttls(self, **_kwargs: object) -> None:
+            return None
+
+        def login(self, *_args: object) -> None:
+            return None
+
+        def send_message(self, message: EmailMessage) -> None:
+            messages.append(message)
+
+    monkeypatch.setattr("app.modules.auth.service.smtplib.SMTP", FakeSMTP)
+    created = client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Email Student",
+            "email": "EMAIL@example.com",
+            "password": "valid-pass-9",
+        },
+    )
+    assert created.status_code == 200
+    with app.app_context():
+        account = db.session.query(AuthAccount).filter_by(email="email@example.com").one()
+        assert account.email_verified is False
+
+    verification_token = parse_qs(urlparse(messages[-1].get_content().splitlines()[2]).query)[
+        "token"
+    ][0]
+    verified = client.post("/api/v1/auth/verify-email", json={"token": verification_token})
+    assert verified.status_code == 200
+    signed_in = client.post(
+        "/api/v1/auth/login",
+        json={"email": "email@example.com", "password": "valid-pass-9"},
+    )
+    assert signed_in.status_code == 200
+    token = signed_in.get_json()["data"]["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+
+    logout = client.post("/api/v1/auth/logout", headers=headers)
+    assert logout.status_code == 200
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+    active_session = client.post(
+        "/api/v1/auth/login",
+        json={"email": "email@example.com", "password": "valid-pass-9"},
+    )
+    active_token = active_session.get_json()["data"]["access_token"]
+    reset_requested = client.post(
+        "/api/v1/auth/forgot-password",
+        json={"email": "email@example.com"},
+    )
+    assert reset_requested.status_code == 200
+    reset_token = parse_qs(urlparse(messages[-1].get_content().splitlines()[2]).query)["token"][0]
+    changed = client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": reset_token, "password": "new-valid-pass-10"},
+    )
+    assert changed.status_code == 200
+    assert client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {active_token}"},
+    ).status_code == 401
+    old_password = client.post(
+        "/api/v1/auth/login",
+        json={"email": "email@example.com", "password": "valid-pass-9"},
+    )
+    new_password = client.post(
+        "/api/v1/auth/login",
+        json={"email": "email@example.com", "password": "new-valid-pass-10"},
+    )
+    assert old_password.status_code == 401
+    assert new_password.status_code == 200
+
+
+def test_password_policy_rejects_extreme_length(app: Flask, client: FlaskClient) -> None:
+    settings = app.config["SETTINGS"]
+    settings.email_smtp_host = "smtp.example.test"
+    settings.email_smtp_username = "sender"
+    settings.email_smtp_password = "smtp-secret"
+    settings.email_from_address = "academy@example.test"
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Long Password",
+            "email": "long-password@example.com",
+            "password": f"A1{'x' * 256}",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_google_login_links_verified_google_account_and_keeps_database_role(
+    app: Flask,
+    client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = app.config["SETTINGS"]
+    settings.google_client_id = "google-web-client"
+    challenge = client.get("/api/v1/auth/google/challenge")
+    nonce = challenge.get_json()["data"]["nonce"]
+    monkeypatch.setattr(
+        "app.modules.auth.service.decode_google_id_token",
+        lambda _credential, _settings: {
+            "sub": "google-user-001",
+            "email": "google@example.com",
+            "email_verified": True,
+            "name": "Google Student",
+            "nonce": nonce,
+        },
+    )
+
+    response = client.post(
+        "/api/v1/auth/google",
+        json={"credential": "verified-google-jwt", "nonce": nonce},
+    )
+    assert response.status_code == 200
+    body = response.get_json()["data"]
+    assert body["user"]["role"] == "student"
+    assert body["user"]["email"] == "google@example.com"
+    with app.app_context():
+        account = db.session.query(AuthAccount).filter_by(email="google@example.com").one()
+        assert account.google_subject == "google-user-001"
+        assert account.email_verified is True
+    replay = client.post(
+        "/api/v1/auth/google",
+        json={"credential": "verified-google-jwt", "nonce": nonce},
+    )
+    assert replay.status_code == 401

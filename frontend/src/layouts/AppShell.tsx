@@ -1,20 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import {
-  GraduationCap,
-  LogOut,
-  Menu,
-  UserRound,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
+import { GraduationCap, LogOut, Menu, UserRound, X, type LucideIcon } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuthStore } from '@/stores/authStore';
 import { authService } from '@/features/auth/api/authService';
-import { supabaseAuth } from '@/features/auth/api/supabaseAuth';
 import { paths } from '@/routes/paths';
-import { isSupabaseConfigured } from '@/lib/env';
 
 export interface NavItem {
   label: string;
@@ -90,12 +81,9 @@ export function AppShell({ navItems, roleLabel, children }: AppShellProps) {
   const handleSignOut = async () => {
     setSigningOut(true);
     try {
-      if (isSupabaseConfigured) {
-        await authService.logout().catch(() => undefined);
-        await supabaseAuth.signOut();
-      }
+      await authService.logout().catch(() => undefined);
     } catch {
-      // Local sign-out still proceeds.
+      authService.persistAccessToken(null);
     } finally {
       clearSession();
       setSigningOut(false);

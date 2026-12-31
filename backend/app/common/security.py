@@ -1,11 +1,8 @@
-"""Supabase JWT verification helpers.
-
-Supports asymmetric JWKS verification (recommended for Supabase projects) with an
-optional legacy HS256 shared-secret fallback for local/testing compatibility.
-"""
+"""Google identity token verification and application access-token helpers."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
@@ -15,82 +12,80 @@ from jwt.exceptions import PyJWKClientError
 from app.common.errors import UnauthorizedError
 from app.config.settings import Settings
 
-_JWKS_CLIENTS: dict[str, PyJWKClient] = {}
-_ALLOWED_ALGORITHMS = ("RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "HS256")
+_GOOGLE_JWKS = PyJWKClient(
+    "https://www.googleapis.com/oauth2/v3/certs",
+    cache_keys=True,
+    lifespan=300,
+    timeout=5,
+)
 
 
-def _get_jwks_client(jwks_url: str) -> PyJWKClient:
-    client = _JWKS_CLIENTS.get(jwks_url)
-    if client is None:
-        client = PyJWKClient(jwks_url, cache_keys=True, lifespan=300, timeout=5)
-        _JWKS_CLIENTS[jwks_url] = client
-    return client
-
-
-def _expected_issuer(settings: Settings) -> str | None:
-    if not settings.supabase_url:
-        return None
-    return f"{settings.supabase_url.rstrip('/')}/auth/v1"
-
-
-def decode_supabase_jwt(token: str, settings: Settings) -> dict[str, Any]:
-    """Verify a Supabase access token using trusted JWKS or configured secret."""
-    if not settings.supabase_jwt_secret and not settings.supabase_url:
+def decode_google_id_token(token: str, settings: Settings) -> dict[str, Any]:
+    """Verify a Google ID token and require a verified email address."""
+    if not settings.google_client_id:
         raise UnauthorizedError(
-            "JWT verification is not configured on this server",
-            code="auth_not_configured",
+            "Google authentication is not configured", code="auth_not_configured"
         )
+    try:
+        header = jwt.get_unverified_header(token)
+        if header.get("alg") != "RS256":
+            raise UnauthorizedError("Invalid Google credential", code="invalid_token")
+        key = _GOOGLE_JWKS.get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            key.key,
+            algorithms=["RS256"],
+            audience=settings.google_client_id,
+            issuer=["accounts.google.com", "https://accounts.google.com"],
+            options={"require": ["exp", "sub", "email", "email_verified"]},
+        )
+    except UnauthorizedError:
+        raise
+    except (PyJWKClientError, jwt.InvalidTokenError) as exc:
+        raise UnauthorizedError("Invalid Google credential", code="invalid_token") from exc
 
-    issuer = _expected_issuer(settings)
-    options = {
-        "require": ["exp", "sub", "iat"],
-        "verify_aud": True,
-        "verify_iss": issuer is not None,
-    }
+    if claims.get("email_verified") is not True:
+        raise UnauthorizedError("Google account email is not verified", code="email_unverified")
+    return claims
 
-    # Prefer JWKS (Supabase project signing keys / asymmetric). This validates the
-    # signature using the trusted Supabase JWKS endpoint and enforces issuer/audience/exp.
-    if settings.supabase_url:
-        jwks_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
-        try:
-            signing_key = _get_jwks_client(jwks_url).get_signing_key_from_jwt(token)
-            header = jwt.get_unverified_header(token)
-            alg = header.get("alg")
-            if not isinstance(alg, str) or alg not in _ALLOWED_ALGORITHMS or alg == "HS256":
-                raise UnauthorizedError("Invalid access token", code="invalid_token")
-            claims: dict[str, Any] = jwt.decode(
-                token,
-                signing_key.key,
-                algorithms=[alg],
-                audience=settings.supabase_jwt_audience,
-                issuer=issuer,
-                options=options,
-            )
-            return claims
-        except jwt.ExpiredSignatureError as exc:
-            raise UnauthorizedError("Access token has expired", code="token_expired") from exc
-        except UnauthorizedError:
-            raise
-        except (PyJWKClientError, jwt.InvalidTokenError):
-            # Fall through to explicit legacy secret only when configured.
-            if not settings.supabase_jwt_secret:
-                raise UnauthorizedError("Invalid access token", code="invalid_token") from None
 
-    # Legacy/local HS256 fallback (only when a trusted shared secret is explicitly configured).
-    if settings.supabase_jwt_secret:
-        try:
-            claims = jwt.decode(
-                token,
-                settings.supabase_jwt_secret,
-                algorithms=["HS256"],
-                audience=settings.supabase_jwt_audience,
-                issuer=issuer,
-                options={**options, "require": ["exp", "sub"]},
-            )
-            return claims
-        except jwt.ExpiredSignatureError as exc:
-            raise UnauthorizedError("Access token has expired", code="token_expired") from exc
-        except jwt.InvalidTokenError as exc:
-            raise UnauthorizedError("Invalid access token", code="invalid_token") from exc
+def create_access_token(
+    identity_id: str,
+    email: str,
+    full_name: str | None,
+    session_id: str,
+    settings: Settings,
+) -> str:
+    now = datetime.now(UTC)
+    return jwt.encode(
+        {
+            "sub": identity_id,
+            "jti": session_id,
+            "email": email,
+            "user_metadata": {"full_name": full_name} if full_name else {},
+            "iss": "group2-academy",
+            "aud": "group2-web",
+            "iat": now,
+            "exp": now + timedelta(hours=12),
+        },
+        settings.secret_key,
+        algorithm="HS256",
+    )
 
-    raise UnauthorizedError("Invalid access token", code="invalid_token")
+
+def decode_access_token(token: str, settings: Settings) -> dict[str, Any]:
+    """Verify an application-issued access token."""
+    try:
+        claims: dict[str, Any] = jwt.decode(
+            token,
+            settings.secret_key,
+            algorithms=["HS256"],
+            audience="group2-web",
+            issuer="group2-academy",
+            options={"require": ["exp", "sub", "jti", "iat", "email"]},
+        )
+        return claims
+    except jwt.ExpiredSignatureError as exc:
+        raise UnauthorizedError("Access token has expired", code="token_expired") from exc
+    except jwt.InvalidTokenError as exc:
+        raise UnauthorizedError("Invalid access token", code="invalid_token") from exc

@@ -15,6 +15,12 @@ from app.extensions.database import db
 from app.extensions.limiter import limiter
 from app.middleware import register_middleware
 from app.modules.admin.service import AdminPortalService
+from app.modules.auth.models import (  # noqa: F401
+    AuthAccount,
+    AuthActionToken,
+    AuthLoginChallenge,
+    AuthSession,
+)
 from app.modules.auth.service import AuthService
 from app.modules.current_affairs import models as current_affairs_models  # noqa: F401
 from app.modules.current_affairs.service import CurrentAffairsService
@@ -67,7 +73,10 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     # Composition root: explicit dependency injection of services.
     app.extensions["user_service"] = UserService(UserRepository(db.session))
-    app.extensions["auth_service"] = AuthService(settings)
+    app.extensions["auth_service"] = AuthService(
+        settings,
+        app.extensions["user_service"],
+    )
     app.extensions["admin_portal_service"] = AdminPortalService(settings)
     app.extensions["notification_extraction_service"] = NotificationExtractionService(settings)
     app.extensions["scheduling_service"] = SchedulingService()

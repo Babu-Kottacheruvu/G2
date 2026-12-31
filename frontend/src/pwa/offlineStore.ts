@@ -96,7 +96,7 @@ export interface DownloadedLesson {
 
 export const offlineStore = {
   saveUserSnapshot(user: User) {
-    const item = { key: user.supabase_uid, user };
+    const item = { key: user.identity_id, user };
     return requestValue<IDBValidKey>(SESSION_PROFILES, 'readwrite', (store) => store.put(item));
   },
 

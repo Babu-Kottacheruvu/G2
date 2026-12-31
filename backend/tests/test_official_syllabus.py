@@ -6,6 +6,7 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Any
+from uuid import uuid4
 
 import jwt
 import pymupdf as fitz
@@ -15,6 +16,7 @@ from flask.testing import FlaskClient
 
 from app.config.settings import Settings
 from app.extensions.database import db
+from app.modules.auth.models import AuthSession
 from app.modules.official_syllabus.classifier import (
     ClassificationError,
     GroqSyllabusClassifier,
@@ -71,19 +73,34 @@ def build_pdf(pages: list[str] | None = None) -> bytes:
 
 def token_for(app: Flask, sub: str, email: str) -> str:
     now = datetime.now(UTC)
-    return str(
+    expires_at = now + timedelta(minutes=15)
+    session_id = str(uuid4())
+    token = str(
         jwt.encode(
             {
                 "sub": sub,
+                "jti": session_id,
                 "email": email,
-                "aud": "authenticated",
+                "aud": "group2-web",
+                "iss": "group2-academy",
                 "iat": now,
-                "exp": now + timedelta(minutes=15),
+                "exp": expires_at,
             },
-            app.config["SETTINGS"].supabase_jwt_secret,
+            app.config["SETTINGS"].secret_key,
             algorithm="HS256",
         )
     )
+    with app.app_context():
+        db.session.add(
+            AuthSession(
+                session_id=session_id,
+                identity_id=sub,
+                expires_at=expires_at,
+                created_at=now,
+            )
+        )
+        db.session.commit()
+    return token
 
 
 def headers_for(app: Flask, sub: str, email: str) -> dict[str, str]:
@@ -94,7 +111,7 @@ def headers_for(app: Flask, sub: str, email: str) -> dict[str, str]:
 def admin_headers(app: Flask) -> dict[str, str]:
     headers = headers_for(app, "official-admin", "admin@example.com")
     assert client_me_ok(app, headers)
-    user = db.session.query(User).filter_by(supabase_uid="official-admin").one()
+    user = db.session.query(User).filter_by(identity_id="official-admin").one()
     user.role = "admin"
     db.session.commit()
     return headers
@@ -144,9 +161,7 @@ class FaithfulClassifier:
         self.invent_topic = invent_topic
 
     def classify(self, pages: list[dict[str, Any]]) -> ExtractedSyllabus:
-        text_by_page: dict[int, str] = {
-            int(p["page_number"]): str(p["raw_text"]) for p in pages
-        }
+        text_by_page: dict[int, str] = {int(p["page_number"]): str(p["raw_text"]) for p in pages}
 
         def clause(page: int, needle: str) -> str:
             for line in text_by_page[page].splitlines():
@@ -431,7 +446,7 @@ def test_upload_requires_admin_and_can_manage_syllabus(
 
     teacher = headers_for(app, "teacher-1", "teacher@example.com")
     assert client.get("/api/v1/auth/me", headers=teacher).status_code == 200
-    teacher_user = db.session.query(User).filter_by(supabase_uid="teacher-1").one()
+    teacher_user = db.session.query(User).filter_by(identity_id="teacher-1").one()
     teacher_user.role = "teacher"
     db.session.commit()
 
@@ -444,7 +459,7 @@ def test_upload_requires_admin_and_can_manage_syllabus(
 
     admin = headers_for(app, "admin-upload", "admin@example.com")
     assert client.get("/api/v1/auth/me", headers=admin).status_code == 200
-    admin_user = db.session.query(User).filter_by(supabase_uid="admin-upload").one()
+    admin_user = db.session.query(User).filter_by(identity_id="admin-upload").one()
     admin_user.role = "admin"
     db.session.commit()
     data = build_pdf()
@@ -493,9 +508,7 @@ def test_original_document_is_private_and_integrity_checked(
         ).status_code
         == 403
     )
-    assert client.get(
-        f"/api/v1/admin/notifications/{notification_id}/document"
-    ).status_code == 401
+    assert client.get(f"/api/v1/admin/notifications/{notification_id}/document").status_code == 401
 
 
 # ============================ extraction & accuracy ============================
@@ -545,9 +558,7 @@ def test_invented_topic_is_flagged_and_blocks_approval(
     )
     notification_id = upload_pdf(client, admin_headers).get_json()["data"]["id"]
     preview = _extract_and_review(client, admin_headers, notification_id, acknowledge_all=False)
-    invented = [
-        w for w in _unresolved_warnings(preview) if w["code"] == "clause_not_verified"
-    ]
+    invented = [w for w in _unresolved_warnings(preview) if w["code"] == "clause_not_verified"]
     assert invented
     assert "T99" in invented[0]["message"]
 
@@ -588,9 +599,7 @@ def test_invented_topic_is_flagged_and_blocks_approval(
             "notification_date": "2026-06-15",
             "examination_name": "APPSC Group 2 Services Preliminary Examination 2026",
             "acknowledge_warning_ids": [
-                w["id"]
-                for w in _unresolved_warnings(preview)
-                if w["severity"] != "critical"
+                w["id"] for w in _unresolved_warnings(preview) if w["severity"] != "critical"
             ],
         },
     )
@@ -783,8 +792,9 @@ def test_edit_rejects_invalid_hierarchy_and_out_of_range_pages(
         ).get_json()["error"]["code"]
         == "invalid_hierarchy"
     )
-    bad_page = [{**node, "source_pages": [99]} if index == 0 else node
-                for index, node in enumerate(nodes)]
+    bad_page = [
+        {**node, "source_pages": [99]} if index == 0 else node for index, node in enumerate(nodes)
+    ]
     response = client.put(
         f"/api/v1/admin/notifications/{notification_id}/syllabus",
         headers=admin_headers,
@@ -926,11 +936,7 @@ def test_groq_classifier_validates_schema(app: Flask) -> None:
                         type(
                             "Choice",
                             (),
-                            {
-                                "message": type(
-                                    "Message", (), {"content": self._content}
-                                )()
-                            },
+                            {"message": type("Message", (), {"content": self._content})()},
                         )()
                     ]
                 },

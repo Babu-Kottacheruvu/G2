@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Any
+from uuid import uuid4
 
 import jwt
 import psycopg
@@ -18,6 +19,7 @@ from flask.testing import FlaskClient
 from app import create_app
 from app.config.settings import Settings
 from app.extensions.database import db
+from app.modules.auth.models import AuthSession
 from app.modules.official_syllabus.service import NotificationExtractionService
 from app.modules.official_syllabus.storage import LocalPrivateStorage
 from tests.test_official_syllabus import FaithfulClassifier, build_pdf
@@ -64,7 +66,6 @@ def pg_app() -> Iterator[Flask]:
     settings = Settings(
         flask_env="testing",
         secret_key="test-secret-key",
-        supabase_jwt_secret="test-supabase-jwt-secret",
         database_url=DSN,
         log_format="console",
     )
@@ -81,17 +82,30 @@ def pg_app() -> Iterator[Flask]:
 
 def _headers(app: Flask, uid: str, email: str) -> dict[str, str]:
     now = datetime.now(UTC)
+    session_id = str(uuid4())
     token = jwt.encode(
         {
             "sub": uid,
+            "jti": session_id,
             "email": email,
-            "aud": "authenticated",
+            "aud": "group2-web",
+            "iss": "group2-academy",
             "iat": now,
             "exp": now + timedelta(minutes=15),
         },
-        app.config["SETTINGS"].supabase_jwt_secret,
+        app.config["SETTINGS"].secret_key,
         algorithm="HS256",
     )
+    with app.app_context():
+        db.session.add(
+            AuthSession(
+                session_id=session_id,
+                identity_id=uid,
+                expires_at=now + timedelta(minutes=15),
+                created_at=now,
+            )
+        )
+        db.session.commit()
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -105,11 +119,14 @@ def test_extraction_tables_have_uuid_pks_and_rls(conn: psycopg.Connection[Any]) 
             ).fetchone()[0]
             == "uuid"
         )
-        assert conn.execute(
-            "SELECT relrowsecurity FROM pg_class WHERE relname = %s AND relnamespace = "
-            "'public'::regnamespace",
-            (table,),
-        ).fetchone()[0] is True
+        assert (
+            conn.execute(
+                "SELECT relrowsecurity FROM pg_class WHERE relname = %s AND relnamespace = "
+                "'public'::regnamespace",
+                (table,),
+            ).fetchone()[0]
+            is True
+        )
         tables = conn.execute(
             "SELECT grantee, privilege_type FROM information_schema.role_table_grants "
             "WHERE table_schema = 'public' AND table_name = %s",
@@ -222,9 +239,7 @@ def test_approved_notification_mirrors_into_canonical_tables_with_stable_ids(
             ).fetchall()
         }
         draft_topics = {
-            str(n["id"])
-            for n in preview["nodes"]
-            if n["node_type"] in ("topic", "subtopic")
+            str(n["id"]) for n in preview["nodes"] if n["node_type"] in ("topic", "subtopic")
         }
         assert topic_ids | subtopic_ids == draft_topics
         assert (

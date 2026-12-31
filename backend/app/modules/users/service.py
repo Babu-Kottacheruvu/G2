@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.common.errors import ForbiddenError, UnauthorizedError, ValidationError
 from app.extensions.database import db
@@ -21,7 +21,7 @@ class UserService:
         self._repository = repository
 
     def get_or_create_from_claims(self, claims: dict[str, Any]) -> UserIdentity:
-        """Resolve an authenticated Supabase identity to a trusted local user record."""
+        """Resolve an application identity to a trusted local user record."""
         uid = claims.get("sub")
         if not isinstance(uid, str) or not uid:
             raise UnauthorizedError("Token is missing a subject claim", code="invalid_token")
@@ -31,7 +31,7 @@ class UserService:
         if canonical is not None:
             return canonical
 
-        existing = self._repository.get_by_supabase_uid(uid)
+        existing = self._repository.get_by_identity_id(uid)
         if existing is not None:
             if not existing.is_active:
                 raise ForbiddenError("Account is disabled", code="account_disabled")
@@ -49,7 +49,7 @@ class UserService:
         user = self._repository.get_by_email(email)
         if user is not None:
             # Link an existing trusted DB record (e.g. pre-provisioned teacher/admin) to UID.
-            user.supabase_uid = uid
+            user.identity_id = uid
             if full_name and not user.full_name:
                 user.full_name = full_name
             if not user.is_active:
@@ -58,7 +58,7 @@ class UserService:
 
         return self._repository.add(
             User(
-                supabase_uid=uid,
+                identity_id=uid,
                 email=email.lower(),
                 full_name=full_name,
                 role="student",
@@ -66,17 +66,14 @@ class UserService:
         ).to_identity()
 
     def _resolve_canonical_profile(self, claims: dict[str, Any]) -> UserIdentity | None:
-        """Resolve role from canonical `profiles` + `roles` (Supabase/Postgres).
+        """Resolve role from canonical `profiles` + `roles` (PostgreSQL).
 
         Returns None when canonical tables are not in use.
         """
         bind = db.session.get_bind()
         if bind is None or bind.dialect.name != "postgresql":
             return None
-        try:
-            from app.db_models.identity import Profile, Role
-        except Exception:
-            return None
+        from app.db_models.identity import Profile, Role
 
         uid = claims.get("sub")
         email = claims.get("email")
@@ -88,23 +85,33 @@ class UserService:
         ).first()
         full_name = self._extract_full_name(claims)
         if row is None:
-            # Auto-provision as student profile when a Supabase-authenticated user exists
-            # but no profile row was created (e.g. auth hook not installed in local PG).
+            # A Google or password identity may not yet have a canonical profile.
+            profile = db.session.execute(
+                select(Profile).where(func.lower(Profile.email) == email.lower())
+            ).scalar_one_or_none()
             student_role = db.session.execute(
                 select(Role).where(Role.code == "student")
             ).scalar_one_or_none()
             if student_role is None:
                 return None
-            profile = Profile(
-                id=uid,
-                role_id=student_role.id,
-                email=email.lower(),
-                full_name=full_name,
-                is_active=True,
-            )
-            db.session.add(profile)
-            db.session.commit()
-            role = student_role
+            if profile is None:
+                profile = Profile(
+                    id=uid,
+                    role_id=student_role.id,
+                    email=email.lower(),
+                    full_name=full_name,
+                    is_active=True,
+                )
+                db.session.add(profile)
+                db.session.commit()
+                role = student_role
+            else:
+                if not profile.is_active or profile.deleted_at is not None:
+                    raise ForbiddenError("Account is disabled", code="account_disabled")
+                uid = profile.id
+                role = db.session.execute(
+                    select(Role).where(Role.id == profile.role_id)
+                ).scalar_one()
         else:
             profile, role = row
             if not profile.is_active or profile.deleted_at is not None:
@@ -121,13 +128,10 @@ class UserService:
                 db.session.commit()
 
         role_code = role.code if role.code in VALID_ROLES else "student"
-        permissions = {
-            key: bool(getattr(role, key))
-            for key in PERMISSION_KEYS
-        }
+        permissions = {key: bool(getattr(role, key)) for key in PERMISSION_KEYS}
         return UserIdentity(
             id=profile.id,
-            supabase_uid=uid,
+            identity_id=uid,
             email=email.lower(),
             full_name=full_name or profile.full_name,
             role=role_code,
@@ -135,6 +139,19 @@ class UserService:
             is_active=profile.is_active,
             created_at=profile.created_at,
         )
+
+    def find_identity_id_by_email(self, email: str) -> str | None:
+        """Return the existing trusted identity ID for an email, if one exists."""
+        bind = db.session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            from app.db_models.identity import Profile
+
+            profile = db.session.execute(
+                select(Profile).where(func.lower(Profile.email) == email.lower())
+            ).scalar_one_or_none()
+            return profile.id if profile is not None else None
+        user = self._repository.get_by_email(email.lower())
+        return user.identity_id if user is not None else None
 
     @staticmethod
     def _extract_full_name(claims: dict[str, Any]) -> str | None:

@@ -8,7 +8,7 @@ The platform is split into two independently deployable applications:
    TanStack Query (server state), Zustand (client state), React Hook Form + Zod (forms/validation),
    Framer Motion, Recharts, Lucide, and `vite-plugin-pwa` (Workbox).
 2. **Backend (REST API)** — Flask application factory, Flask-SQLAlchemy, Flask-Migrate (Alembic),
-   Pydantic v2 settings, PyJWT for Supabase access-token verification, structured logging via structlog,
+   Pydantic v2 settings, PyJWT for Google/application-token verification, structured logging via structlog,
    with Supabase and Groq SDKs available for service-layer integration.
 
 All API endpoints are versioned under `/api/v1`.
@@ -38,28 +38,33 @@ HTTP request
 
 ## Authentication & authorization
 
-- **Supabase Auth is the only identity provider**: sign-up, sign-in, email verification, password reset,
-  refresh, and sign-out are performed with `@supabase/supabase-js` (PKCE flow). No second password store
-  exists in the Flask database.
-- `app/common/security.py:decode_supabase_jwt` verifies access tokens via the Supabase **JWKS** endpoint
-  (`SUPABASE_URL/auth/v1/.well-known/jwks.json`, asymmetric algorithms), enforcing `exp`, `sub`, `iat`,
-  `aud=authenticated`, and issuer. An HS256 fallback using `SUPABASE_JWT_SECRET` is only active when the
-  secret is explicitly configured (local development/testing).
+- **Authentication is owned by Flask**: the frontend uses Google Identity Services to obtain a Google
+  ID token and posts it to `/api/v1/auth/google`; the backend verifies Google's signature using its
+  JWKS, expected client audience, issuer, expiration, verified-email claim, and a single-use login
+  nonce. Email/password accounts
+  are stored in the private `auth_accounts` table with Werkzeug password hashes. Email verification and
+  recovery use hashed, single-use, expiring tokens sent through configured SMTP.
+- Flask issues application HS256 access tokens using `SECRET_KEY`. Tokens use a fixed application
+  issuer/audience, expire after 12 hours, and carry a session ID. `auth_sessions` is checked for each
+  authenticated request and logout revokes that session. Password reset and account deactivation
+  remain enforced by the backend and trusted database identity records.
 - `require_auth`, `require_roles(...)` and `require_permission(...)` (`app/modules/auth/dependencies.py`)
   protect routes, verify the bearer token, load `g.current_user`, and enforce trusted DB authorization.
   Auth endpoints are rate-limited with Flask-Limiter and return standardized `401`/`403` JSON errors.
 - `UserService.get_or_create_from_claims` resolves role and permissions from **trusted canonical DB
   records**: `public.profiles` joined to `public.roles` on PostgreSQL (including
   `can_approve_content`, `can_publish_content`, `can_manage_users`, `can_manage_syllabus`, and
-  `can_review_ai_lessons`). Self-registered
-  identities receive the `student` role from the `handle_new_user` trigger; teacher/admin roles are assigned
-  only through trusted DB/admin flows. Token claims (e.g. `app_metadata.role`) are **never** trusted.
+  `can_review_ai_lessons`). Self-registered identities receive the `student` role; teacher/admin roles
+  are assigned only through trusted DB/admin flows. Token claims are **never** used to assign a role.
   On local SQLite development a `users` table fallback provides role lookup.
 - Disabled accounts (`profiles.is_active = false` / `deleted_at` set) are denied with `403 account_disabled`.
-- Supabase JWTs are stateless: `/api/v1/auth/logout` acknowledges logout, while actual revocation happens
-  in Supabase (`signOut`) and the client clears in-memory/tab session state.
-- Supabase **Row Level Security** is enabled on all managed tables; server-side grading/audit/publishing
-  operations use the `service_role` key, which is never shipped to the browser.
+- Supabase Auth is not used. Migration 018 removes the signup trigger and `profiles → auth.users` foreign
+  key without deleting profiles. The frontend stores only the short-lived app access token in
+  `sessionStorage`; offline profile snapshots remain user-keyed and do not contain tokens.
+- Supabase **Row Level Security** remains enabled on managed tables. Authentication credentials,
+  action tokens, and session records have no client-role grants. The frontend does not connect directly
+  to Supabase; protected data access goes through Flask authorization and backend-only database/storage
+  credentials.
 
 ## Frontend architecture
 
@@ -67,14 +72,14 @@ HTTP request
   `pages/`, and `schemas/`. Shared primitives live in `src/components/ui/`.
 - **Server state:** TanStack Query with typed services from `src/services/`; 4xx errors are not retried.
 - **Client state:** Zustand (`src/stores/authStore.ts`) holds the access token and DB-trusted user in
-  memory. `src/lib/supabase.ts` uses a custom storage adapter backed by `sessionStorage` + an in-memory
-  fallback (never `localStorage`), with `autoRefreshToken: true` and PKCE, so a tab reload can restore and
-  refresh the session without persisting tokens across browser restarts.
+  memory. The application token is also held in `sessionStorage` so a tab reload restores the session
+  without persisting it across browser restarts.
 - **API client:** `src/services/apiClient.ts` centralizes Axios interceptors for bearer tokens,
   `X-Request-ID`, 401 session clearing, and `AppClientError` normalization (`src/utils/errors.ts`).
   All responses use the `ApiSuccessBody<T>` envelope and the client unwraps `data`.
-- **Auth lifecycle:** `AuthProvider` restores the Supabase session on mount, syncs the trusted user via
-  `/api/v1/auth/me`, and subscribes to `onAuthStateChange` for sign-in, token refresh, and sign-out.
+- **Auth lifecycle:** `AuthProvider` restores the application session on mount and syncs the trusted user
+  via `/api/v1/auth/me`. Login, Google identity-token exchange, email verification, password recovery,
+  and logout use Flask endpoints.
   Auth pages: `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`.
 - **Routing & guards:** `src/routes/ProtectedRoute.tsx` requires a restored session plus DB-backed role
   before rendering role-scoped layouts (`StudentLayout`, `TeacherLayout`, `AdminLayout`).
@@ -132,6 +137,6 @@ never itself proof of factual accuracy: every generated version must receive hum
 | Phase | Scope |
 | --- | --- |
 | 1 (done) | Project initialization, config, versioned API, logging, errors, health, protected routes, role layouts, tests |
-| 2 (done) | Supabase Auth UI + RBAC, RLS policies, canonical PostgreSQL schema; next: syllabus, subjects, teachers, scheduling, users/admin CRUD |
+| 2 (done) | Google and email/password authentication, DB-backed RBAC, RLS policies, canonical PostgreSQL schema; next: syllabus, subjects, teachers, scheduling, users/admin CRUD |
 | 3 (in progress) | Bilingual Groq lesson generation, syllabus traceability and human review; classroom, quizzes and examinations remain |
 | 4 | Analytics dashboards, spaced-repetition revision, current affairs, admin tooling, CI/CD |

@@ -25,12 +25,12 @@ class Role(UUIDPrimaryKeyMixin, TimestampMixin, CanonicalBase):
 
 
 class Profile(TimestampMixin, CanonicalBase):
-    """Profile keyed 1:1 to Supabase Auth (auth.users.id). No password column exists."""
+    """Application profile, independent of any external authentication provider."""
 
     __tablename__ = "profiles"
 
     id: Mapped[str] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("auth.users.id", ondelete="CASCADE"), primary_key=True
+        UUID(as_uuid=False), primary_key=True
     )
     role_id: Mapped[str] = mapped_column(
         UUID(as_uuid=False), ForeignKey("roles.id"), nullable=False, index=True
