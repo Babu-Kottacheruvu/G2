@@ -8,11 +8,21 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 -- Local / self-hosted compatibility: Supabase already provides auth.users and auth.uid().
 CREATE SCHEMA IF NOT EXISTS auth;
 
-CREATE TABLE IF NOT EXISTS auth.users (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    email text UNIQUE,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
+-- Avoid CREATE TABLE against Supabase's managed auth schema, where the application
+-- database role intentionally lacks CREATE privileges.
+DO $$
+BEGIN
+    IF to_regclass('auth.users') IS NULL THEN
+        EXECUTE $table$
+            CREATE TABLE auth.users (
+                id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+                email text UNIQUE,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+        $table$;
+    END IF;
+END
+$$;
 
 DO $$
 BEGIN
