@@ -3,6 +3,7 @@
 Canonical schema for Supabase PostgreSQL 15+ (validated on PostgreSQL 18).
 Migrations live in `backend/db/migrations/` and are applied transactionally by
 `backend/db/run_migrations.py` (separate from Flask-Migrate's local SQLite dev migrations).
+The runner loads `backend/.env`; an already-set process `DATABASE_URL` takes precedence.
 
 ## Entity Relationship Diagram
 
@@ -227,7 +228,8 @@ Migration 010 adds syllabus-aware scheduling. Admins create an active fictional 
 for each assigned subject, then preview a schedule using the active approved syllabus version and
 exam/start dates. The planner includes every topic and subtopic, respects prerequisites and blocked
 dates, and reports unscheduled topics rather than omitting them. It reserves the five calendar days
-before the exam for revision and mock activities. A draft is not student-visible; publishing
+before the exam for revision and mock activities; therefore the latest teaching date is exam date
+minus six calendar days. A draft is not student-visible; publishing
 revalidates feasibility and atomically archives any replaced plan. Student completion is tracked per
 profile and scheduled topic. The teaching-context endpoint carries official wording and mandatory
 English/Telugu, recap, and quiz guidance to downstream lesson generation.

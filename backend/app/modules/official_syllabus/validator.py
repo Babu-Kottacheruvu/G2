@@ -34,7 +34,7 @@ MAX_COVERAGE_WARNINGS = 25
 
 
 def loose_normalize(text: str) -> str:
-    """Compare clause words while tolerating OCR punctuation/case differences."""
+    """Compare clauses while tolerating punctuation, case, and spacing differences."""
     normalized = normalize_for_match(text).casefold()
     return re.sub(r"[^\w\s]", " ", normalized)
 
@@ -128,10 +128,10 @@ def validate_clauses_and_coverage(
         )
     for num, page in sorted(page_map.items()):
         for note in page.get("warnings") or []:
-            if "OCR" in note or "unreadable" in note.lower():
+            if "Little embedded text" in note:
                 warnings.append(
                     make_warning(
-                        "ocr_low_confidence",
+                        "low_text_confidence",
                         f"Page {num}: {note}",
                         "warning",
                         page_numbers=[num],
@@ -175,7 +175,7 @@ def validate_clauses_and_coverage(
                     make_warning(
                         "clause_format_mismatch",
                         f"Node {node['code']} {label} differs only in "
-                        "punctuation/case/OCR spacing; verify exact official wording",
+                        "punctuation/case/spacing; verify exact official wording",
                         "warning",
                         page_numbers=source_pages,
                         node_id=node.get("id"),

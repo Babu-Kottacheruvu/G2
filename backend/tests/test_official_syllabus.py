@@ -531,6 +531,9 @@ def test_extract_produces_hierarchy_with_stable_page_referenced_ids(
     hierarchy = preview["hierarchy"]
     assert [stage["node_type"] for stage in hierarchy] == ["stage", "stage"]
     prelims = hierarchy[0]
+    mains = hierarchy[1]
+    assert "Preliminary" in prelims["title"]
+    assert "Main" in mains["title"]
     paper = prelims["children"][0]
     assert paper["marks"] == 150
     assert paper["duration_minutes"] == 150
@@ -867,24 +870,23 @@ def test_syllabus_titles_must_appear_on_their_cited_source_pages() -> None:
     assert title_warnings[0]["node_id"] == "topic-id"
 
 
-# ============================ OCR / unreadable pages ============================
+# ============================ native text / unreadable pages ============================
 
 
-def test_ocr_fallback_and_unreadable_page_warning(
-    client: FlaskClient, admin_headers: dict[str, str], app: Flask, monkeypatch: pytest.MonkeyPatch
+def test_image_only_page_requires_manual_transcription(
+    client: FlaskClient, admin_headers: dict[str, str], app: Flask
 ) -> None:
-    import app.modules.official_syllabus.pdf_processor as processor
-
-    def fake_ocr(page: Any, settings: Settings) -> tuple[str, list[str]]:
-        return PAGE_1, ["OCR produced very little text; verify this page manually"]
-
-    monkeypatch.setattr(processor, "_ocr_page", fake_ocr)
     settings = app.config["SETTINGS"]
-    pages = extract_pages(build_pdf([""]), settings)
-    assert pages[0].extraction_method == "ocr"
-    assert pages[0].is_readable is True
+    short_page = extract_pages(build_pdf(["Short embedded text"]), settings)[0]
+    assert short_page.extraction_method == "text"
+    assert short_page.is_readable is True
+    assert short_page.raw_text.strip() == "Short embedded text"
 
-    monkeypatch.setattr(processor, "_ocr_page", lambda _page, _settings: ("", []))
+    pages = extract_pages(build_pdf([""]), settings)
+    assert pages[0].extraction_method == "unreadable"
+    assert pages[0].is_readable is False
+    assert "manual transcription required" in pages[0].warnings[0]
+
     service = NotificationExtractionService(
         settings,
         storage=LocalPrivateStorage(settings),
@@ -956,7 +958,7 @@ def test_groq_classifier_validates_schema(app: Flask) -> None:
         invalid.classify([{"page_number": 1, "raw_text": "APPSC"}])
 
     with pytest.raises(ClassificationError):
-        GroqSyllabusClassifier(Settings(), client=None)
+        GroqSyllabusClassifier(Settings(groq_api_key=None), client=None)
 
 
 def test_local_storage_prevents_path_traversal(app: Flask) -> None:

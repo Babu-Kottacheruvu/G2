@@ -59,6 +59,34 @@ def test_plan_respects_dependencies_and_reserves_last_five_exam_days() -> None:
     ]
 
 
+def test_teaching_cutoff_is_day_before_reserved_five_day_revision_window() -> None:
+    exam = date(2030, 1, 15)
+    last_teaching_day = exam - timedelta(days=6)
+    result = plan_schedule(
+        [_topic("last-topic")],
+        learning_start_date=last_teaching_day,
+        exam_date=exam,
+    )
+    topic_dates = [
+        date.fromisoformat(item["scheduled_date"])
+        for item in result.entries
+        if item["activity_type"] == "topic"
+    ]
+
+    assert result.feasible
+    assert topic_dates == [last_teaching_day]
+    assert result.revision_dates[0] == (exam - timedelta(days=5)).isoformat()
+
+    late_start = plan_schedule(
+        [_topic("unscheduled-topic")],
+        learning_start_date=exam - timedelta(days=5),
+        exam_date=exam,
+    )
+    assert not late_start.feasible
+    assert late_start.unscheduled_topic_ids == ["unscheduled-topic"]
+    assert any(conflict["code"] == "insufficient_time" for conflict in late_start.conflicts)
+
+
 def test_plan_reports_insufficient_days_and_revision_conflicts_without_dropping_topics() -> None:
     start = date(2030, 1, 1)
     exam = date(2030, 1, 10)

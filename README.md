@@ -122,8 +122,10 @@ Every response includes an `X-Request-ID` header, correlated with structured JSO
 ## Official APPSC syllabus workflow
 
 Administrators can upload a notification PDF at `/admin/syllabus`. The backend validates the PDF,
-stores it privately, extracts page text with PyMuPDF and Tesseract OCR fallback, then uses Groq and
-Pydantic to build a source-referenced syllabus draft. Administrators can correct page transcriptions
+stores it privately, extracts embedded page text with PyMuPDF (without OCR), then uses Groq and
+Pydantic to build a source-referenced syllabus draft with preliminary and main stages kept separate.
+Image-only pages are flagged as unreadable and require an administrator transcription; they are not
+sent through OCR. Administrators can correct page transcriptions
 and syllabus wording against the original PDF, resolve non-critical warnings, and approve or reject it.
 Critical source mismatches must be corrected. Approval publishes a new
 immutable version and archives the prior active version; AI output is never published automatically.
@@ -140,7 +142,7 @@ immutable version and archives the prior active version; AI output is never publ
 
 Configure `GROQ_API_KEY`, `GROQ_SYLLABUS_MODEL`, `SUPABASE_URL`, and
 `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env`; create the configured Supabase Storage bucket as
-**private**. Scanned-page OCR requires the Tesseract executable on the backend host.
+**private**. PDF text must be embedded and selectable for automatic extraction.
 
 ## Student classroom
 

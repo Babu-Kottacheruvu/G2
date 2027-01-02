@@ -9,7 +9,7 @@ been verified. Do not treat this report as a production deployment approval.
 | Area | Evidence in this checkout | Status / remaining verification |
 |---|---|---|
 | Google/password authentication and RBAC | `tests/test_auth.py` covers application-token verification, Google identity linking and nonce replay rejection, email verification, password recovery with session revocation, trusted roles, and throttling | Local tests pass; live Google client and SMTP delivery are not configured or exercised |
-| Notification upload and syllabus extraction | `tests/test_official_syllabus.py` covers upload validation, private-storage abstraction, OCR fallback, citations, revision and approval | Unit/service tests pass; live private bucket policy and OCR host setup unverified |
+| Notification upload and syllabus extraction | `tests/test_official_syllabus.py` covers upload validation, private-storage abstraction, embedded-text extraction, unreadable image-only pages, citations, revision and approval | Unit/service tests pass; live private bucket policy unverified |
 | Syllabus versioning and teacher/schedule rules | `tests/test_official_syllabus.py`, `tests/test_scheduling.py` | Unit tests pass; PostgreSQL exclusion/RLS integration skipped |
 | Lessons, bilingual validation, approval, classroom and quiz unlock | `tests/test_lessons.py` | Local tests pass with test doubles; live Groq behavior unverified |
 | Question bank, grading, negative marking, cumulative assessment and snapshots | `tests/test_quizzes.py` | Local service tests pass; PostgreSQL privileges and historical data integration skipped |
@@ -57,7 +57,7 @@ Security-review gaps that require environment access:
 
 | Command | Result |
 |---|---|
-| `cd backend; python -m pytest -q` | 68 passed, 22 skipped; PostgreSQL/RLS tests skipped because `TEST_DATABASE_URL` was not configured |
+| `cd backend; python -m pytest -q` | 69 passed, 22 skipped after native-text-only extraction and schedule cutoff updates; PostgreSQL/RLS tests skipped because `TEST_DATABASE_URL` was not configured |
 | `cd backend; python -m ruff check app/modules/auth app/modules/users/service.py tests/test_auth.py` | Passed |
 | `cd backend; python -m flask --app run db upgrade` with isolated SQLite | Passed through revision `9e82b06d4d11`; verified all four local auth tables, then removed the temporary DB |
 | `cd frontend; npm test -- --run` | 43 passed (16 files) |

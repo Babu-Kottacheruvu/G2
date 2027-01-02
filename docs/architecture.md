@@ -94,13 +94,14 @@ HTTP request
 - **PostgreSQL / Supabase:** primary relational store via SQLAlchemy; connection string supplied by
   `DATABASE_URL`. Local development defaults to SQLite so the foundation runs without external services.
 - **Official APPSC notifications:** `app/modules/official_syllabus/` validates and stores original PDFs
-  in a private Supabase Storage bucket, extracts page text with PyMuPDF and Tesseract OCR fallback,
-  classifies the syllabus with Groq, and validates source wording with Pydantic-backed drafts.
+  in a private Supabase Storage bucket, extracts embedded page text with PyMuPDF without OCR,
+  classifies the syllabus (including separate Preliminary and Main stages) with Groq, and validates
+  source wording with Pydantic-backed drafts. Image-only pages are marked unreadable and require
+  administrator transcription; they are not automatically extracted.
   Administrators review drafts, correct page transcriptions and syllabus wording in `/admin/syllabus`;
   critical source mismatches must be corrected before approval creates an immutable version and archives
   the previous active version. Configure `GROQ_API_KEY`, `SUPABASE_URL`,
-  `SUPABASE_SERVICE_ROLE_KEY`, and a private `SUPABASE_STORAGE_BUCKET`; install Tesseract on the host
-  for scanned pages.
+  `SUPABASE_SERVICE_ROLE_KEY`, and a private `SUPABASE_STORAGE_BUCKET`.
 - **Bilingual lessons:** `app/modules/lessons/` builds versioned prompts from an approved syllabus,
   active subject persona, official page text and administrator-approved references. English and Telugu
   are generated in separate Groq calls, parsed against strict Pydantic schemas, then checked for

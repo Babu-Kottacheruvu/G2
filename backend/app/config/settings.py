@@ -72,8 +72,6 @@ class Settings(BaseSettings):
     supabase_storage_bucket: str = "official-notifications"
     max_upload_bytes: int = 20 * 1024 * 1024
     max_pdf_pages: int = 300
-    ocr_dpi: int = 200
-    tesseract_cmd: str | None = None
     private_docs_dir: Path = PROJECT_ROOT / "instance" / "private_docs"
 
     log_level: str = "INFO"

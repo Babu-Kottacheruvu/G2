@@ -22,6 +22,9 @@ def app() -> Generator[Flask, None, None]:
         flask_env="testing",
         secret_key="test-secret-key",
         database_url="sqlite:///:memory:",
+        supabase_url=None,
+        supabase_service_role_key=None,
+        groq_api_key=None,
         log_format="console",
     )
     application = create_app(settings)

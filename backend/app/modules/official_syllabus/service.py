@@ -1,7 +1,7 @@
 """Application service for official APPSC notification extraction and approval.
 
 No business logic lives in route handlers. All workflow steps (validation, private storage,
-PDF extraction, OCR fallback, structured classification, clause verification, human review,
+PDF text extraction, structured classification, clause verification, human review,
 approval and version management) are coordinated here.
 """
 

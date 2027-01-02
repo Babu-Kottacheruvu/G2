@@ -1,10 +1,11 @@
 """Transactional runner for canonical PostgreSQL/Supabase SQL migrations.
 
 Usage:
-    python -m db.run_migrations --database-url postgresql://... [--demo-seed]
+    python -m db.run_migrations [--database-url postgresql://...] [--demo-seed]
 
 Migrations are applied in lexicographic order and recorded in public.schema_migrations.
-Each migration file manages its own BEGIN/COMMIT transaction.
+Each migration file manages its own BEGIN/COMMIT transaction. DATABASE_URL is loaded from
+the backend .env file unless already set in the process environment.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 
 import psycopg
+from dotenv import load_dotenv
 
 DB_DIR = Path(__file__).resolve().parent
 MIGRATIONS_DIR = DB_DIR / "migrations"
@@ -63,6 +65,7 @@ def apply_migrations(dsn: str, *, demo_seed: bool = False) -> list[str]:
 
 
 def main() -> None:
+    load_dotenv(DB_DIR.parent / ".env")
     parser = argparse.ArgumentParser(description="Apply Group2 Academy AI PostgreSQL migrations")
     parser.add_argument(
         "--database-url",

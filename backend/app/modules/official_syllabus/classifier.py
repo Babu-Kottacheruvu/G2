@@ -23,10 +23,11 @@ ABSOLUTE RULES:
 4. Every node MUST include `source_pages` (1-based page numbers) and `source_excerpt`
    taken verbatim from those pages.
 5. Maintain the exact hierarchy: stages -> papers -> subjects -> units -> topics -> subtopics.
+   Keep Preliminary and Main examination stages separate when both are stated in the notification.
 6. Extract metadata: notification_number, notification_date (YYYY-MM-DD), examination_name,
    issuing_authority, exam_year, metadata_source_pages.
 7. For papers, extract marks, duration_minutes, and negative_marking exactly as stated.
-8. If a section is blurry, OCR-corrupted, truncated, or ambiguous, set `is_ambiguous: true`
+8. If supplied page text is incomplete, truncated, or ambiguous, set `is_ambiguous: true`
    with an `ambiguity_note` and add an entry to `ambiguity_flags`. Never guess missing text.
 9. Return ONLY a JSON object matching the provided schema. No markdown or commentary.
 

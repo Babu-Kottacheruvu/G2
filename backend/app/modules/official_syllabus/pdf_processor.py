@@ -1,4 +1,4 @@
-"""PyMuPDF text extraction with OCR fallback for scanned official notification pages."""
+"""Extract native text from official notification PDFs without OCR."""
 
 from __future__ import annotations
 
@@ -8,14 +8,11 @@ import unicodedata
 from dataclasses import dataclass, field
 
 import pymupdf as fitz
-from PIL import Image
-from pytesseract import TesseractNotFoundError, image_to_string
 
 from app.common.errors import ValidationError
 from app.config.settings import Settings
 
 MIN_TEXT_CHARS_PER_PAGE = 40
-MIN_OCR_CHARS = 20
 
 
 @dataclass(frozen=True)
@@ -71,49 +68,22 @@ def validate_pdf_upload(filename: str, data: bytes, settings: Settings) -> None:
         raise ValidationError("PDF cannot be opened", code="corrupt_pdf") from exc
 
 
-def _ocr_page(page: fitz.Page, settings: Settings) -> tuple[str, list[str]]:
-    warnings: list[str] = []
-    if settings.tesseract_cmd:
-        from pytesseract import pytesseract
-
-        pytesseract.tesseract_cmd = settings.tesseract_cmd
-    try:
-        pixmap = page.get_pixmap(dpi=settings.ocr_dpi, colorspace=fitz.csGRAY)
-        image = Image.frombytes(
-            "L", (pixmap.width, pixmap.height), pixmap.samples  # type: ignore[arg-type]
-        )
-        text = image_to_string(image, lang="eng")
-    except (TesseractNotFoundError, OSError, RuntimeError, ValueError) as exc:
-        return "", [f"OCR unavailable ({type(exc).__name__}); page marked unreadable"]
-    clean = text.strip()
-    if len(clean) < MIN_OCR_CHARS:
-        warnings.append("OCR produced very little text; verify this page manually")
-    return text, warnings
-
-
 def extract_pages(data: bytes, settings: Settings) -> list[PageExtraction]:
-    """Extract text per page; fall back to OCR on scanned or near-empty pages."""
+    """Extract only PDF-embedded text and flag image-only pages for manual transcription."""
     results: list[PageExtraction] = []
     with fitz.open(stream=data, filetype="pdf") as doc:  # type: ignore[no-untyped-call]
         for index in range(doc.page_count):
             page = doc.load_page(index)
             raw = page.get_text("text") or ""
-            has_embedded_text = bool(raw.strip())
             warnings: list[str] = []
-            method = "text"
-            if len(raw.strip()) < MIN_TEXT_CHARS_PER_PAGE:
-                warnings.append("Low embedded text detected; OCR fallback attempted")
-                ocr_text, ocr_warnings = _ocr_page(page, settings)
-                warnings.extend(ocr_warnings)
-                if ocr_text.strip():
-                    raw = ocr_text
-                    method = "hybrid" if has_embedded_text else "ocr"
-                else:
-                    method = "unreadable"
+            clean = raw.strip()
+            method = "text" if clean else "unreadable"
+            if clean and len(clean) < MIN_TEXT_CHARS_PER_PAGE:
+                warnings.append("Little embedded text found; verify this page manually")
+            elif not clean:
+                warnings.append("No embedded text found; manual transcription required")
             normalized = normalize_for_match(raw)
-            readable = method != "unreadable" and bool(normalized)
-            if not readable and not any("unreadable" in w for w in warnings):
-                warnings.append("Page is unreadable; manual transcription required")
+            readable = bool(normalized)
             results.append(
                 PageExtraction(
                     page_number=index + 1,
